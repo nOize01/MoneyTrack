@@ -1,0 +1,6 @@
+{
+  "name": "MoneyTrack",
+  "description": "Aplikasi catatan keuangan harian dengan grafik donat bulanan interaktif, tabel laporan terfilter, dan pembaruan otomatis via GitHub Releases.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
