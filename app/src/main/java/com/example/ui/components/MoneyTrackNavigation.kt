@@ -1,16 +1,21 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,15 +28,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,14 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MoneyTrackBlue
-import com.example.ui.theme.MoneyTrackBlueDark
 
 enum class MoneyTrackTab(
     val route: String,
@@ -64,8 +68,8 @@ enum class MoneyTrackTab(
     val testTag: String,
 ) {
     HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    CHART("grafik", "Grafik", Icons.Rounded.BarChart, Icons.Outlined.BarChart, "nav_chart"),
-    REPORT("laporan", "Laporan", Icons.Rounded.TableChart, Icons.Outlined.TableChart, "nav_report"),
+    CHART("grafik", "Grafik", Icons.Rounded.PieChart, Icons.Outlined.PieChart, "nav_chart"),
+    REPORT("laporan", "Laporan", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_report"),
     PROFILE("profil", "Profil", Icons.Rounded.Person, Icons.Outlined.Person, "nav_profile"),
 }
 
@@ -84,122 +88,111 @@ fun MoneyTrackBottomBar(
         label = "add_button_scale",
     )
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 12.dp,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // Floating Pill Container for 4 Tabs (matching reference image)
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .height(64.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(1f)
+                .height(62.dp),
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 3.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            BottomNavTabItem(
-                tab = MoneyTrackTab.HOME,
-                selected = currentRoute == MoneyTrackTab.HOME.route,
-                onClick = { onSelectTab(MoneyTrackTab.HOME) },
-                modifier = Modifier.weight(1f),
-            )
-            BottomNavTabItem(
-                tab = MoneyTrackTab.CHART,
-                selected = currentRoute == MoneyTrackTab.CHART.route,
-                onClick = { onSelectTab(MoneyTrackTab.CHART) },
-                modifier = Modifier.weight(1f),
-            )
-
-            // Center "+" Action Button
-            Box(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .scale(addScale)
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(MoneyTrackBlue, MoneyTrackBlueDark),
-                            ),
-                        )
-                        .clickable(
-                            interactionSource = addInteraction,
-                            indication = androidx.compose.material3.ripple(bounded = true),
-                            onClick = onAddClick,
-                        )
-                        .testTag("nav_add_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Tambah Transaksi",
-                        tint = androidx.compose.ui.graphics.Color.White,
-                        modifier = Modifier.size(30.dp),
+                MoneyTrackTab.entries.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    FloatingPillNavItem(
+                        tab = tab,
+                        selected = selected,
+                        onClick = { onSelectTab(tab) },
+                        modifier = if (selected) Modifier.weight(1.75f) else Modifier.weight(1f),
                     )
                 }
             }
+        }
 
-            BottomNavTabItem(
-                tab = MoneyTrackTab.REPORT,
-                selected = currentRoute == MoneyTrackTab.REPORT.route,
-                onClick = { onSelectTab(MoneyTrackTab.REPORT) },
-                modifier = Modifier.weight(1f),
-            )
-            BottomNavTabItem(
-                tab = MoneyTrackTab.PROFILE,
-                selected = currentRoute == MoneyTrackTab.PROFILE.route,
-                onClick = { onSelectTab(MoneyTrackTab.PROFILE) },
-                modifier = Modifier.weight(1f),
-            )
+        // Detached Circular "+" Button on the right (matching reference image)
+        Surface(
+            onClick = onAddClick,
+            interactionSource = addInteraction,
+            shape = CircleShape,
+            color = MoneyTrackBlue,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .size(62.dp)
+                .scale(addScale)
+                .testTag("nav_add_button"),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Tambah Transaksi",
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun BottomNavTabItem(
+private fun FloatingPillNavItem(
     tab: MoneyTrackTab,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "nav_icon_scale_${tab.route}",
-    )
-    val pillColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-        label = "nav_pill_color_${tab.route}",
+    val pillBackground by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        label = "pill_bg_${tab.route}",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary
+        targetValue = if (selected) MaterialTheme.colorScheme.onSurface
         else MaterialTheme.colorScheme.onSurfaceVariant,
-        label = "nav_content_color_${tab.route}",
+        label = "pill_content_${tab.route}",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "pill_icon_scale_${tab.route}",
     )
 
-    Column(
+    Surface(
         modifier = modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(50.dp)
+            .clip(RoundedCornerShape(26.dp))
             .clickable(onClick = onClick)
             .testTag(tab.testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        shape = RoundedCornerShape(26.dp),
+        color = pillBackground,
+        shadowElevation = if (selected) 2.dp else 0.dp,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(pillColor)
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = if (selected) 12.dp else 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -209,16 +202,24 @@ private fun BottomNavTabItem(
                     .scale(iconScale)
                     .size(22.dp),
             )
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = tab.label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -237,7 +238,7 @@ fun MoneyTrackNavigationRail(
             FloatingActionButton(
                 onClick = onAddClick,
                 containerColor = MoneyTrackBlue,
-                contentColor = androidx.compose.ui.graphics.Color.White,
+                contentColor = Color.White,
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                 modifier = Modifier.testTag("rail_add_button"),
             ) {

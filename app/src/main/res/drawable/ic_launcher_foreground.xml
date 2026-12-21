@@ -1,8 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/moneytrack_icon_foreground"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.140625"
+        android:scaleY="0.140625"
+        android:translateX="18"
+        android:translateY="18">
+        <group android:translateY="8">
+            <!-- Buku kiri (berdiri miring) -->
+            <group
+                android:rotation="21.9"
+                android:translateX="203"
+                android:translateY="260">
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:pathData="M-24,-142 H24 A4,4 0 0 1 28,-138 V138 A4,4 0 0 1 24,142 H-24 A4,4 0 0 1 -28,138 V-138 A4,4 0 0 1 -24,-142 Z" />
+                <path
+                    android:fillColor="#99F6E4"
+                    android:pathData="M-26,-142 H-18 A2,2 0 0 1 -16,-140 V140 A2,2 0 0 1 -18,142 H-26 A2,2 0 0 1 -28,140 V-140 A2,2 0 0 1 -26,-142 Z" />
+                <path
+                    android:fillAlpha="0.35"
+                    android:fillColor="#0F5E57"
+                    android:pathData="M-3,-100 H15 A3,3 0 0 1 18,-97 A3,3 0 0 1 15,-94 H-3 A3,3 0 0 1 -6,-97 A3,3 0 0 1 -3,-100 Z" />
+                <path
+                    android:fillAlpha="0.35"
+                    android:fillColor="#0F5E57"
+                    android:pathData="M-3,-84 H7 A3,3 0 0 1 10,-81 A3,3 0 0 1 7,-78 H-3 A3,3 0 0 1 -6,-81 A3,3 0 0 1 -3,-84 Z" />
+            </group>
+
+            <!-- Buku kanan (berdiri miring) -->
+            <group
+                android:rotation="-21.9"
+                android:translateX="309"
+                android:translateY="260">
+                <path
+                    android:fillColor="#E6FFFB"
+                    android:pathData="M-24,-142 H24 A4,4 0 0 1 28,-138 V138 A4,4 0 0 1 24,142 H-24 A4,4 0 0 1 -28,138 V-138 A4,4 0 0 1 -24,-142 Z" />
+                <path
+                    android:fillColor="#99F6E4"
+                    android:pathData="M18,-142 H26 A2,2 0 0 1 28,-140 V140 A2,2 0 0 1 26,142 H18 A2,2 0 0 1 16,140 V-140 A2,2 0 0 1 18,-142 Z" />
+                <path
+                    android:fillAlpha="0.35"
+                    android:fillColor="#0F5E57"
+                    android:pathData="M-15,-100 H3 A3,3 0 0 1 6,-97 A3,3 0 0 1 3,-94 H-15 A3,3 0 0 1 -18,-97 A3,3 0 0 1 -15,-100 Z" />
+                <path
+                    android:fillAlpha="0.35"
+                    android:fillColor="#0F5E57"
+                    android:pathData="M-15,-84 H-5 A3,3 0 0 1 -2,-81 A3,3 0 0 1 -5,-78 H-15 A3,3 0 0 1 -18,-81 A3,3 0 0 1 -15,-84 Z" />
+            </group>
+
+            <!-- Garis tengah A berbentuk alur -->
+            <path
+                android:pathData="M190,322 C220,294 238,294 256,322 C274,350 292,350 322,322"
+                android:strokeColor="#FBBF24"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:strokeWidth="26" />
+
+            <!-- Koin di puncak -->
+            <path
+                android:fillColor="#FBBF24"
+                android:pathData="M256,101 A17,17 0 1,0 256,135 A17,17 0 1,0 256,101 Z" />
+        </group>
+    </group>
+</vector>

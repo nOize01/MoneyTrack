@@ -12,18 +12,34 @@ import com.example.data.model.PaymentPreference
 import com.example.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "moneytrack_settings")
 
+object PinHasher {
+    fun hash(pin: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(("moneytrack_pin_salt_$pin").toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun matches(rawPin: String, storedHash: String): Boolean {
+        if (storedHash.isBlank()) return false
+        return hash(rawPin) == storedHash
+    }
+}
+
 data class UserSettings(
-    val userName: String = "Pengguna MoneyTrack",
-    val userEmail: String = "catatan@moneytrack.id",
+    val userName: String = "Pengguna Alurna",
+    val userEmail: String = "catatan@alurna.id",
     val monthlyBudget: Long = 5_000_000L,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val paymentPreference: PaymentPreference = PaymentPreference.AUTO,
-    val githubRepo: String = "",
-    val autoCheckUpdates: Boolean = true,
-)
+    val pinEnabled: Boolean = false,
+    val pinHash: String = "",
+) {
+    val hasPinConfigured: Boolean get() = pinHash.isNotBlank()
+}
 
 class UserPreferencesRepository(private val context: Context) {
 
@@ -33,30 +49,30 @@ class UserPreferencesRepository(private val context: Context) {
         val MONTHLY_BUDGET = longPreferencesKey("monthly_budget")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PAYMENT_PREF = stringPreferencesKey("payment_pref")
-        val GITHUB_REPO = stringPreferencesKey("github_repo")
-        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val PIN_ENABLED = booleanPreferencesKey("pin_enabled")
+        val PIN_HASH = stringPreferencesKey("pin_hash")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
-            userName = prefs[Keys.USER_NAME] ?: "Pengguna MoneyTrack",
-            userEmail = prefs[Keys.USER_EMAIL] ?: "catatan@moneytrack.id",
+            userName = prefs[Keys.USER_NAME] ?: "Pengguna Alurna",
+            userEmail = prefs[Keys.USER_EMAIL] ?: "catatan@alurna.id",
             monthlyBudget = prefs[Keys.MONTHLY_BUDGET] ?: 5_000_000L,
             themeMode = prefs[Keys.THEME_MODE]?.let {
                 runCatching { ThemeMode.valueOf(it) }.getOrNull()
-            } ?: ThemeMode.SYSTEM,
+            } ?: ThemeMode.LIGHT,
             paymentPreference = prefs[Keys.PAYMENT_PREF]?.let {
                 runCatching { PaymentPreference.valueOf(it) }.getOrNull()
             } ?: PaymentPreference.AUTO,
-            githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
+            pinHash = prefs[Keys.PIN_HASH] ?: "",
         )
     }
 
     suspend fun updateProfile(name: String, email: String) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.USER_NAME] = name.trim().ifEmpty { "Pengguna MoneyTrack" }
-            prefs[Keys.USER_EMAIL] = email.trim().ifEmpty { "catatan@moneytrack.id" }
+            prefs[Keys.USER_NAME] = name.trim().ifEmpty { "Pengguna Alurna" }
+            prefs[Keys.USER_EMAIL] = email.trim().ifEmpty { "catatan@alurna.id" }
         }
     }
 
@@ -78,15 +94,17 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateGithubRepo(repo: String) {
+    suspend fun savePin(rawPin: String, enableImmediately: Boolean) {
+        val hashed = PinHasher.hash(rawPin)
         context.dataStore.edit { prefs ->
-            prefs[Keys.GITHUB_REPO] = repo.trim()
+            prefs[Keys.PIN_HASH] = hashed
+            prefs[Keys.PIN_ENABLED] = enableImmediately
         }
     }
 
-    suspend fun updateAutoCheckUpdates(enabled: Boolean) {
+    suspend fun setPinEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.AUTO_CHECK_UPDATES] = enabled
+            prefs[Keys.PIN_ENABLED] = enabled
         }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -66,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -73,6 +77,7 @@ import com.example.data.model.PaymentPreference
 import com.example.data.model.ThemeMode
 import com.example.data.remote.UpdateCheckState
 import com.example.ui.MoneyTrackUiState
+import com.example.ui.MoneyTrackViewModel
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.MoneyTrackBlue
@@ -81,20 +86,22 @@ import com.example.util.Formatters
 @Composable
 fun ProfileScreen(
     state: MoneyTrackUiState,
+    isDarkTheme: Boolean,
     onUpdateProfile: (String, String) -> Unit,
     onUpdateBudget: (Long) -> Unit,
     onUpdateTheme: (ThemeMode) -> Unit,
     onUpdatePaymentPref: (PaymentPreference) -> Unit,
-    onUpdateGithubRepo: (String) -> Unit,
-    onToggleAutoCheckUpdates: (Boolean) -> Unit,
-    onCheckUpdatesNow: (String) -> Unit,
+    onTogglePinEnabled: (Boolean) -> Unit,
+    onSavePin: (String, Boolean) -> Unit,
+    onCheckUpdatesNow: () -> Unit,
     onClearAllData: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
-    var showRepoDialog by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var enablePinAfterSave by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     Box(
@@ -198,7 +205,112 @@ fun ProfileScreen(
                 }
             }
 
-            // GitHub Releases Auto-Update Card
+            // Keamanan PIN Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.testTag("profile_pin_security_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MoneyTrackBlue.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = MoneyTrackBlue,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Keamanan PIN",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = if (state.settings.hasPinConfigured) {
+                                        "PIN 6 digit sudah diatur"
+                                    } else {
+                                        "Belum ada PIN yang diatur"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Aktifkan PIN saat masuk aplikasi",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = if (state.settings.pinEnabled) {
+                                        "PIN diminta setiap membuka Alurna"
+                                    } else {
+                                        "Masuk langsung tanpa verifikasi PIN"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.pinEnabled,
+                                onCheckedChange = { shouldEnable ->
+                                    if (shouldEnable && !state.settings.hasPinConfigured) {
+                                        enablePinAfterSave = true
+                                        showPinSetupDialog = true
+                                    } else {
+                                        onTogglePinEnabled(shouldEnable)
+                                    }
+                                },
+                                modifier = Modifier.testTag("profile_pin_toggle"),
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                enablePinAfterSave = state.settings.pinEnabled
+                                showPinSetupDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_set_pin_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Password,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (state.settings.hasPinConfigured) "Ubah PIN" else "Atur PIN Baru")
+                        }
+                    }
+                }
+            }
+
+            // Cek Update GitHub Card (Fixed to https://github.com/nOize01/MoneyTrack)
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -231,7 +343,7 @@ fun ProfileScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Pembaruan Otomatis (GitHub)",
+                                    text = "Pembaruan Aplikasi",
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
@@ -243,7 +355,14 @@ fun ProfileScreen(
                         }
 
                         Surface(
-                            onClick = { showRepoDialog = true },
+                            onClick = {
+                                context.startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse(MoneyTrackViewModel.GITHUB_REPO_URL),
+                                    ),
+                                )
+                            },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
@@ -256,48 +375,28 @@ fun ProfileScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Repositori GitHub Releases",
+                                        text = "Sumber Rilis GitHub",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        text = state.settings.githubRepo.ifBlank { "Ketuk untuk atur (owner/repo)" },
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = MoneyTrackViewModel.GITHUB_REPO_URL,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MoneyTrackBlue,
                                         fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Ubah Repositori",
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Buka GitHub",
                                     tint = MoneyTrackBlue,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Cek Update Otomatis",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = "Periksa rilis baru setiap aplikasi dibuka",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = state.settings.autoCheckUpdates,
-                                onCheckedChange = onToggleAutoCheckUpdates,
-                            )
-                        }
-
-                        // Status Output
                         when (val update = state.updateCheckState) {
                             UpdateCheckState.Idle -> Unit
                             UpdateCheckState.Checking -> {
@@ -311,7 +410,7 @@ fun ProfileScreen(
                                         color = MoneyTrackBlue,
                                     )
                                     Text(
-                                        text = "Memeriksa rilis terbaru di GitHub...",
+                                        text = "Memeriksa rilis terbaru dari GitHub...",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
@@ -358,11 +457,9 @@ fun ProfileScreen(
                                         )
                                         Button(
                                             onClick = {
-                                                val intent = Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    Uri.parse(update.downloadUrl),
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
                                                 )
-                                                context.startActivity(intent)
                                             },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MoneyTrackBlue,
@@ -383,33 +480,45 @@ fun ProfileScreen(
                                 }
                             }
                             is UpdateCheckState.Error -> {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = ExpenseCoral,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = update.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ExpenseCoral,
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = ExpenseCoral,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = update.message,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ExpenseCoral,
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            context.startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse(MoneyTrackViewModel.GITHUB_RELEASES_URL),
+                                                ),
+                                            )
+                                        },
+                                    ) {
+                                        Text("Buka Halaman Rilis GitHub")
+                                    }
                                 }
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                if (state.settings.githubRepo.isBlank()) {
-                                    showRepoDialog = true
-                                } else {
-                                    onCheckUpdatesNow(state.settings.githubRepo)
-                                }
-                            },
+                        Button(
+                            onClick = onCheckUpdatesNow,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MoneyTrackBlue,
+                                contentColor = Color.White,
+                            ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -422,7 +531,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Cek Pembaruan Sekarang")
+                            Text("Cek Update")
                         }
                     }
                 }
@@ -479,19 +588,40 @@ fun ProfileScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        // Theme Mode
+                        // Dark Mode Switch + Theme Mode
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DarkMode,
-                                    contentDescription = null,
-                                    tint = MoneyTrackBlue,
-                                    modifier = Modifier.size(20.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DarkMode,
+                                        contentDescription = null,
+                                        tint = MoneyTrackBlue,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Column {
+                                        Text("Dark Mode", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = if (isDarkTheme) "Tampilan gelap aktif" else "Tampilan biru muda & putih",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = isDarkTheme,
+                                    onCheckedChange = { enableDark ->
+                                        onUpdateTheme(if (enableDark) ThemeMode.DARK else ThemeMode.LIGHT)
+                                    },
+                                    modifier = Modifier.testTag("profile_dark_mode_switch"),
                                 )
-                                Text("Tema Tampilan", style = MaterialTheme.typography.titleSmall)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ThemeMode.entries.forEach { mode ->
@@ -607,6 +737,81 @@ fun ProfileScreen(
         )
     }
 
+    if (showPinSetupDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        var confirmPinInput by remember { mutableStateOf("") }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showPinSetupDialog = false },
+            title = {
+                Text(if (state.settings.hasPinConfigured) "Ubah PIN Aplikasi" else "Atur PIN 6 Digit")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "PIN digunakan untuk mengamankan akses sebelum masuk ke aplikasi Alurna.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { raw ->
+                            pinInput = raw.filter { it.isDigit() }.take(6)
+                            errorMsg = null
+                        },
+                        label = { Text("PIN Baru (6 digit)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.testTag("pin_setup_input"),
+                    )
+                    OutlinedTextField(
+                        value = confirmPinInput,
+                        onValueChange = { raw ->
+                            confirmPinInput = raw.filter { it.isDigit() }.take(6)
+                            errorMsg = null
+                        },
+                        label = { Text("Konfirmasi PIN") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.testTag("pin_setup_confirm_input"),
+                    )
+                    if (errorMsg != null) {
+                        Text(
+                            text = errorMsg!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ExpenseCoral,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when {
+                            pinInput.length != 6 -> errorMsg = "PIN harus tepat 6 digit angka."
+                            pinInput != confirmPinInput -> errorMsg = "Konfirmasi PIN tidak cocok."
+                            else -> {
+                                onSavePin(pinInput, enablePinAfterSave)
+                                showPinSetupDialog = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("pin_setup_save_button"),
+                ) {
+                    Text("Simpan PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinSetupDialog = false }) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
+
     if (showBudgetDialog) {
         var budgetText by remember { mutableStateOf(state.settings.monthlyBudget.toString()) }
         AlertDialog(
@@ -634,47 +839,6 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showBudgetDialog = false }) {
-                    Text("Batal")
-                }
-            },
-        )
-    }
-
-    if (showRepoDialog) {
-        var repoInput by remember { mutableStateOf(state.settings.githubRepo) }
-        AlertDialog(
-            onDismissRequest = { showRepoDialog = false },
-            title = { Text("Repositori GitHub Releases") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Masukkan nama repositori GitHub tempat workflow rilis otomatis MoneyTrack berada (format: owner/nama-repo).",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = repoInput,
-                        onValueChange = { repoInput = it },
-                        label = { Text("owner/MoneyTrack") },
-                        placeholder = { Text("contoh: budi/MoneyTrack") },
-                        singleLine = true,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onUpdateGithubRepo(repoInput)
-                        if (repoInput.contains("/")) {
-                            onCheckUpdatesNow(repoInput)
-                        }
-                        showRepoDialog = false
-                    },
-                ) {
-                    Text("Simpan & Cek")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRepoDialog = false }) {
                     Text("Batal")
                 }
             },

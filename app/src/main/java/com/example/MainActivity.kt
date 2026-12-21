@@ -4,17 +4,21 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -24,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,8 +47,10 @@ import com.example.ui.components.MoneyTrackTab
 import com.example.ui.components.TransactionModalSheet
 import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ReportScreen
+import com.example.ui.theme.MoneyTrackBlue
 import com.example.ui.theme.MoneyTrackTheme
 import kotlinx.coroutines.launch
 
@@ -62,14 +69,48 @@ class MainActivity : ComponentActivity() {
             }
 
             MoneyTrackTheme(darkTheme = isDark) {
-                MoneyTrackApp(viewModel = viewModel)
+                AnimatedContent(
+                    targetState = Triple(
+                        uiState.isSettingsLoaded,
+                        uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
+                        uiState.isPinUnlocked,
+                    ),
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
+                    label = "app_lock_gate",
+                ) { (loaded, pinRequired, unlocked) ->
+                    when {
+                        !loaded -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = MoneyTrackBlue)
+                            }
+                        }
+                        pinRequired && !unlocked -> {
+                            PinLockScreen(
+                                userName = uiState.settings.userName,
+                                onVerifyPin = viewModel::verifyPin,
+                            )
+                        }
+                        else -> {
+                            MoneyTrackApp(
+                                viewModel = viewModel,
+                                isDarkTheme = isDark,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun MoneyTrackApp(viewModel: MoneyTrackViewModel) {
+fun MoneyTrackApp(
+    viewModel: MoneyTrackViewModel,
+    isDarkTheme: Boolean,
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -146,6 +187,10 @@ fun MoneyTrackApp(viewModel: MoneyTrackViewModel) {
                     composable(MoneyTrackTab.HOME.route) {
                         HomeScreen(
                             state = uiState,
+                            isDarkTheme = isDarkTheme,
+                            onToggleDarkMode = { dark ->
+                                viewModel.updateThemeMode(if (dark) ThemeMode.DARK else ThemeMode.LIGHT)
+                            },
                             onAddClick = ::openAddSheet,
                             onSeeAllReports = { navigateToTab(MoneyTrackTab.REPORT) },
                             onTransactionClick = ::openEditSheet,
@@ -176,12 +221,18 @@ fun MoneyTrackApp(viewModel: MoneyTrackViewModel) {
                     composable(MoneyTrackTab.PROFILE.route) {
                         ProfileScreen(
                             state = uiState,
+                            isDarkTheme = isDarkTheme,
                             onUpdateProfile = viewModel::updateProfile,
                             onUpdateBudget = viewModel::updateMonthlyBudget,
                             onUpdateTheme = viewModel::updateThemeMode,
                             onUpdatePaymentPref = viewModel::updatePaymentPreference,
-                            onUpdateGithubRepo = viewModel::updateGithubRepo,
-                            onToggleAutoCheckUpdates = viewModel::updateAutoCheckUpdates,
+                            onTogglePinEnabled = viewModel::setPinEnabled,
+                            onSavePin = { pin, enableImmediately ->
+                                viewModel.savePin(pin, enableImmediately)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("PIN berhasil disimpan")
+                                }
+                            },
                             onCheckUpdatesNow = viewModel::checkForUpdates,
                             onClearAllData = {
                                 viewModel.clearAllTransactions()

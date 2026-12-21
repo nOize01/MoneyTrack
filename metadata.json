@@ -1,6 +1,6 @@
 {
-  "name": "MoneyTrack",
-  "description": "Aplikasi catatan keuangan harian dengan grafik donat bulanan interaktif, tabel laporan terfilter, dan pembaruan otomatis via GitHub Releases.",
+  "name": "Alurna",
+  "description": "Alurna - Aplikasi catatan keuangan harian dengan grafik donat bulanan interaktif, tabel laporan terfilter, kunci PIN, dan cek pembaruan GitHub.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

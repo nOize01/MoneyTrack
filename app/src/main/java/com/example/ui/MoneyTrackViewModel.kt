@@ -11,6 +11,7 @@ import com.example.data.model.PaymentPreference
 import com.example.data.model.ThemeMode
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
+import com.example.data.preferences.PinHasher
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserSettings
 import com.example.data.remote.GitHubUpdateClient
@@ -56,6 +57,8 @@ data class ReportFilterState(
 )
 
 data class MoneyTrackUiState(
+    val isSettingsLoaded: Boolean = false,
+    val isPinUnlocked: Boolean = false,
     val allTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
     val totalBalance: Long = 0L,
@@ -81,6 +84,13 @@ data class MoneyTrackUiState(
 
 class MoneyTrackViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        const val GITHUB_OWNER = "nOize01"
+        const val GITHUB_REPO = "MoneyTrack"
+        const val GITHUB_REPO_URL = "https://github.com/nOize01/MoneyTrack"
+        const val GITHUB_RELEASES_URL = "https://github.com/nOize01/MoneyTrack/releases"
+    }
+
     private val database = MoneyTrackDatabase.getInstance(application)
     private val transactionRepository = TransactionRepository(database.transactionDao())
     private val preferencesRepository = UserPreferencesRepository(application)
@@ -90,14 +100,38 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     )
     private val reportFilterState = MutableStateFlow(ReportFilterState())
     private val updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    private val isSettingsLoaded = MutableStateFlow(false)
+    private val isPinUnlocked = MutableStateFlow(false)
 
-    val uiState: StateFlow<MoneyTrackUiState> = combine(
+    private val baseDataFlow = combine(
         transactionRepository.allTransactions,
         preferencesRepository.settingsFlow,
         selectedYearMonth,
         reportFilterState,
         updateCheckState,
     ) { transactions, settings, (year, month), filter, updateState ->
+        BaseSnapshot(
+            transactions = transactions,
+            settings = settings,
+            year = year,
+            month = month,
+            filter = filter,
+            updateState = updateState,
+        )
+    }
+
+    val uiState: StateFlow<MoneyTrackUiState> = combine(
+        baseDataFlow,
+        isSettingsLoaded,
+        isPinUnlocked,
+    ) { base, loaded, unlocked ->
+        val transactions = base.transactions
+        val settings = base.settings
+        val year = base.year
+        val month = base.month
+        val filter = base.filter
+        val updateState = base.updateState
+
         val nowCal = Calendar.getInstance()
         val nowYear = nowCal.get(Calendar.YEAR)
         val nowMonth = nowCal.get(Calendar.MONTH)
@@ -145,6 +179,8 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         val filteredExpense = filtered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
 
         MoneyTrackUiState(
+            isSettingsLoaded = loaded,
+            isPinUnlocked = unlocked || !settings.pinEnabled || !settings.hasPinConfigured,
             allTransactions = transactions,
             recentTransactions = transactions.take(8),
             totalBalance = totalIncome - totalExpense,
@@ -173,9 +209,32 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         viewModelScope.launch {
-            val settings = preferencesRepository.settingsFlow.first()
-            if (settings.autoCheckUpdates && settings.githubRepo.contains("/")) {
-                checkForUpdates(settings.githubRepo)
+            val initialSettings = preferencesRepository.settingsFlow.first()
+            isPinUnlocked.value = !initialSettings.pinEnabled || !initialSettings.hasPinConfigured
+            isSettingsLoaded.value = true
+        }
+    }
+
+    fun verifyPin(rawPin: String): Boolean {
+        val matches = PinHasher.matches(rawPin, uiState.value.settings.pinHash)
+        if (matches) {
+            isPinUnlocked.value = true
+        }
+        return matches
+    }
+
+    fun savePin(rawPin: String, enableImmediately: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.savePin(rawPin, enableImmediately)
+            isPinUnlocked.value = true
+        }
+    }
+
+    fun setPinEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPinEnabled(enabled)
+            if (!enabled) {
+                isPinUnlocked.value = true
             }
         }
     }
@@ -286,30 +345,11 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { preferencesRepository.updatePaymentPreference(pref) }
     }
 
-    fun updateGithubRepo(repo: String) {
-        viewModelScope.launch { preferencesRepository.updateGithubRepo(repo) }
-    }
-
-    fun updateAutoCheckUpdates(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.updateAutoCheckUpdates(enabled) }
-    }
-
-    fun checkForUpdates(repoInput: String = uiState.value.settings.githubRepo) {
-        val trimmed = repoInput.trim()
-            .removePrefix("https://github.com/")
-            .removeSuffix("/")
-        val parts = trimmed.split("/").filter { it.isNotBlank() }
-        if (parts.size != 2) {
-            updateCheckState.value = UpdateCheckState.Error(
-                "Format repositori harus 'owner/nama-repo' (contoh: budi/MoneyTrack).",
-            )
-            return
-        }
-        val (owner, repo) = parts[0] to parts[1]
+    fun checkForUpdates() {
         viewModelScope.launch {
             updateCheckState.value = UpdateCheckState.Checking
             try {
-                val release = GitHubUpdateClient.api.getLatestRelease(owner, repo)
+                val release = GitHubUpdateClient.api.getLatestRelease(GITHUB_OWNER, GITHUB_REPO)
                 val current = BuildConfig.VERSION_NAME
                 if (VersionComparator.isNewerVersion(release.tagName, current)) {
                     val apkAsset = release.assets.firstOrNull {
@@ -319,7 +359,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                         currentVersion = current,
                         latestVersion = release.tagName,
                         releaseNotes = release.body?.takeIf { it.isNotBlank() }
-                            ?: "Pembaruan MoneyTrack ${release.tagName} tersedia.",
+                            ?: "Pembaruan Alurna ${release.tagName} tersedia di GitHub.",
                         downloadUrl = apkAsset?.browserDownloadUrl ?: release.htmlUrl,
                         releasePageUrl = release.htmlUrl,
                         apkName = apkAsset?.name,
@@ -329,7 +369,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                 }
             } catch (e: Exception) {
                 updateCheckState.value = UpdateCheckState.Error(
-                    "Gagal memeriksa rilis GitHub: ${e.localizedMessage ?: "Periksa koneksi atau nama repo"}",
+                    "Belum ditemukan rilis terbaru atau koneksi terputus (${e.localizedMessage ?: "cek GitHub"}).",
                 )
             }
         }
@@ -395,4 +435,13 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             matchesDate && matchesCategory && matchesType && matchesMethod && matchesQuery
         }
     }
+
+    private data class BaseSnapshot(
+        val transactions: List<TransactionEntity>,
+        val settings: UserSettings,
+        val year: Int,
+        val month: Int,
+        val filter: ReportFilterState,
+        val updateState: UpdateCheckState,
+    )
 }

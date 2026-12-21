@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +32,8 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -39,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -55,9 +60,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.TransactionEntity
 import com.example.data.model.PaymentMethod
 import com.example.data.model.TransactionType
@@ -67,14 +74,18 @@ import com.example.ui.theme.CashAmber
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.MoneyTrackBlue
-import com.example.ui.theme.MoneyTrackBlueDark
-import com.example.ui.theme.MoneyTrackBlueDeep
+import com.example.ui.theme.MoneyTrackBlueMist
+import com.example.ui.theme.MoneyTrackBlueNavy
+import com.example.ui.theme.MoneyTrackBluePastel
+import com.example.ui.theme.MoneyTrackBlueSoft
 import com.example.ui.theme.TransferBlue
 import com.example.util.Formatters
 
 @Composable
 fun HomeScreen(
     state: MoneyTrackUiState,
+    isDarkTheme: Boolean,
+    onToggleDarkMode: (Boolean) -> Unit,
     onAddClick: () -> Unit,
     onSeeAllReports: () -> Unit,
     onTransactionClick: (TransactionEntity) -> Unit,
@@ -92,14 +103,14 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Greeting + Brand Header
+            // Greeting + Brand Header + Quick Dark Mode Switch
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Halo, ${state.settings.userName.substringBefore(" ")}",
                             style = MaterialTheme.typography.titleLarge,
@@ -111,16 +122,44 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = "MoneyTrack",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
+                        IconButton(
+                            onClick = { onToggleDarkMode(!isDarkTheme) },
+                            modifier = Modifier.testTag("home_dark_mode_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = if (isDarkTheme) "Aktifkan Mode Terang" else "Aktifkan Mode Gelap",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_alurna_logo),
+                                    contentDescription = "Logo Alurna",
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                )
+                                Text(
+                                    text = "Alurna",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -175,101 +214,126 @@ fun HomeScreen(
                 }
             }
 
-            // Top Balance Hero Card (#619DC6 Dominant Blue) + Cash & Transfer Breakdown
+            // Top Balance Hero Card (Soft Light Blue & White in Light, Deep Blue Slate in Dark)
             item {
+                val heroGradientColors = if (isDarkTheme) {
+                    listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        MaterialTheme.colorScheme.surface,
+                    )
+                } else {
+                    listOf(
+                        MoneyTrackBluePastel,
+                        MoneyTrackBlueMist,
+                        Color.White,
+                    )
+                }
+                val heroTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(MoneyTrackBlue, MoneyTrackBlueDark, MoneyTrackBlueDeep),
-                                ),
-                            )
-                            .drawBehind {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.10f),
-                                    radius = size.height * 0.65f,
-                                    center = Offset(size.width * 0.92f, size.height * 0.15f),
-                                )
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.06f),
-                                    radius = size.height * 0.45f,
-                                    center = Offset(size.width * 0.12f, size.height * 0.95f),
-                                )
-                            }
-                            .padding(20.dp)
                             .testTag("home_total_balance_card"),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDarkTheme) MaterialTheme.colorScheme.outlineVariant
+                            else MoneyTrackBlueSoft.copy(alpha = 0.55f),
+                        ),
+                        shadowElevation = 2.dp,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.linearGradient(colors = heroGradientColors))
+                                .drawBehind {
+                                    drawCircle(
+                                        color = MoneyTrackBlueSoft.copy(alpha = if (isDarkTheme) 0.12f else 0.25f),
+                                        radius = size.height * 0.65f,
+                                        center = Offset(size.width * 0.92f, size.height * 0.15f),
+                                    )
+                                    drawCircle(
+                                        color = (if (isDarkTheme) MoneyTrackBlue else Color.White).copy(
+                                            alpha = if (isDarkTheme) 0.08f else 0.65f,
+                                        ),
+                                        radius = size.height * 0.45f,
+                                        center = Offset(size.width * 0.12f, size.height * 0.95f),
+                                    )
+                                }
+                                .padding(20.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.2f)),
-                                        contentAlignment = Alignment.Center,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Wallet,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(MoneyTrackBlue.copy(alpha = 0.18f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Wallet,
+                                                contentDescription = null,
+                                                tint = heroTextColor,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = "Total Saldo",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = heroTextColor.copy(alpha = 0.85f),
                                         )
                                     }
-                                    Text(
-                                        text = "Total Saldo",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White.copy(alpha = 0.9f),
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        Text(
+                                            text = "Bulan Ini",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.18f),
+
+                                Text(
+                                    text = Formatters.formatRupiah(state.totalBalance),
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = heroTextColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Text(
-                                        text = "Bulan Ini",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    MiniFlowPill(
+                                        label = "Pemasukan",
+                                        amount = state.currentMonthIncome,
+                                        isIncome = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MiniFlowPill(
+                                        label = "Pengeluaran",
+                                        amount = state.currentMonthExpense,
+                                        isIncome = false,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
-                            }
-
-                            Text(
-                                text = Formatters.formatRupiah(state.totalBalance),
-                                style = MaterialTheme.typography.displaySmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MiniFlowPill(
-                                    label = "Pemasukan",
-                                    amount = state.currentMonthIncome,
-                                    isIncome = true,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                MiniFlowPill(
-                                    label = "Pengeluaran",
-                                    amount = state.currentMonthExpense,
-                                    isIncome = false,
-                                    modifier = Modifier.weight(1f),
-                                )
                             }
                         }
                     }
@@ -485,43 +549,48 @@ private fun MiniFlowPill(
     isIncome: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isIncome) IncomeEmerald.copy(alpha = 0.85f) else ExpenseCoral.copy(alpha = 0.85f),
-                ),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = if (isIncome) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.82f),
-            )
-            Text(
-                text = Formatters.formatCompactRupiah(amount),
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isIncome) IncomeEmerald.copy(alpha = 0.14f) else ExpenseCoral.copy(alpha = 0.14f),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isIncome) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                    contentDescription = label,
+                    tint = if (isIncome) IncomeEmerald else ExpenseCoral,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = Formatters.formatCompactRupiah(amount),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

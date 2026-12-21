@@ -137,7 +137,7 @@ fun ReportScreen(
                                 val csv = onExportCsv()
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/csv"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Laporan MoneyTrack")
+                                    putExtra(Intent.EXTRA_SUBJECT, "Laporan Alurna")
                                     putExtra(Intent.EXTRA_TEXT, csv)
                                 }
                                 context.startActivity(

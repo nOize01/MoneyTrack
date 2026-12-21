@@ -1,4 +1,4 @@
-name: Build and Release MoneyTrack APK
+name: Build and Release Alurna APK
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
             APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
           mkdir -p release-artifacts
-          OUT_APK="release-artifacts/MoneyTrack-v${VERSION_NAME}.apk"
+          OUT_APK="release-artifacts/Alurna-v${VERSION_NAME}.apk"
           cp "$APK_PATH" "$OUT_APK"
           echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 
@@ -74,13 +74,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag_name }}
-          name: MoneyTrack ${{ steps.version.outputs.tag_name }}
+          name: Alurna ${{ steps.version.outputs.tag_name }}
           body: |
-            Rilis otomatis MoneyTrack dari branch `main` (commit `${{ github.sha }}`).
+            Rilis otomatis Alurna dari branch `main` (commit `${{ github.sha }}`).
             Versi: **${{ steps.version.outputs.version_name }}** (Build `${{ steps.version.outputs.version_code }}`)
 
             ### Cara Pembaruan
-            1. Unduh file `MoneyTrack-v${{ steps.version.outputs.version_name }}.apk` di bawah atau langsung dari menu **Profil -> Pembaruan Aplikasi** di dalam MoneyTrack.
+            1. Unduh file `Alurna-v${{ steps.version.outputs.version_name }}.apk` di bawah atau langsung dari menu **Profil -> Pembaruan Aplikasi** di dalam Alurna.
             2. Buka file APK untuk memperbarui aplikasi.
           draft: false
           prerelease: false
