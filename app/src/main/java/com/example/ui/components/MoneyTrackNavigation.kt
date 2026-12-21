@@ -68,8 +68,8 @@ enum class MoneyTrackTab(
     val testTag: String,
 ) {
     HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    CHART("grafik", "Grafik", Icons.Rounded.PieChart, Icons.Outlined.PieChart, "nav_chart"),
     REPORT("laporan", "Laporan", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_report"),
+    CHART("grafik", "Grafik", Icons.Rounded.PieChart, Icons.Outlined.PieChart, "nav_chart"),
     PROFILE("profil", "Profil", Icons.Rounded.Person, Icons.Outlined.Person, "nav_profile"),
 }
 

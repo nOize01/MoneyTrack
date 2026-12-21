@@ -207,15 +207,31 @@ fun MoneyTrackApp(
                     composable(MoneyTrackTab.REPORT.route) {
                         ReportScreen(
                             state = uiState,
-                            onDatePresetChange = viewModel::setDatePreset,
-                            onCustomDateRangeChange = viewModel::setCustomDateRange,
-                            onCategoryChange = viewModel::setCategoryFilter,
-                            onTypeChange = viewModel::setTypeFilter,
-                            onPaymentMethodChange = viewModel::setPaymentMethodFilter,
-                            onSearchQueryChange = viewModel::setSearchQuery,
-                            onResetFilters = viewModel::resetReportFilters,
-                            onExportCsv = viewModel::buildCsvExport,
-                            onTransactionClick = ::openEditSheet,
+                            onSaveSavingsAccount = { id, name, category, accNum, balance, note ->
+                                viewModel.saveSavingsAccount(id, name, category, accNum, balance, note)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Simpanan tersimpan")
+                                }
+                            },
+                            onDeleteSavingsAccount = { account ->
+                                viewModel.deleteSavingsAccount(account)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Simpanan dihapus")
+                                }
+                            },
+                            onSaveBillItem = { id, title, kind, amount, dueDay, dueDate, party, isPaid, note ->
+                                viewModel.saveBillItem(id, title, kind, amount, dueDay, dueDate, party, isPaid, note)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Tagihan tersimpan")
+                                }
+                            },
+                            onToggleBillPaid = viewModel::toggleBillPaid,
+                            onDeleteBillItem = { bill ->
+                                viewModel.deleteBillItem(bill)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Tagihan dihapus")
+                                }
+                            },
                         )
                     }
                     composable(MoneyTrackTab.PROFILE.route) {

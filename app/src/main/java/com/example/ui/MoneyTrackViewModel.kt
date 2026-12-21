@@ -4,10 +4,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.BillItemEntity
 import com.example.data.local.MoneyTrackDatabase
+import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.model.BillKind
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentPreference
+import com.example.data.model.SavingsCategory
 import com.example.data.model.ThemeMode
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
@@ -17,6 +21,7 @@ import com.example.data.preferences.UserSettings
 import com.example.data.remote.GitHubUpdateClient
 import com.example.data.remote.UpdateCheckState
 import com.example.data.remote.VersionComparator
+import com.example.data.repository.ReportRepository
 import com.example.data.repository.TransactionRepository
 import com.example.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,14 +34,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-enum class DateFilterPreset(val label: String) {
-    ALL("Semua"),
-    TODAY("Hari Ini"),
-    LAST_7_DAYS("7 Hari"),
-    THIS_MONTH("Bulan Ini"),
-    CUSTOM("Rentang"),
-}
-
 data class DonutSlice(
     val id: String,
     val label: String,
@@ -44,16 +41,6 @@ data class DonutSlice(
     val percentage: Float,
     val colorHex: androidx.compose.ui.graphics.Color,
     val transactionCount: Int,
-)
-
-data class ReportFilterState(
-    val datePreset: DateFilterPreset = DateFilterPreset.THIS_MONTH,
-    val customStartMillis: Long? = null,
-    val customEndMillis: Long? = null,
-    val selectedCategory: TransactionCategory? = null,
-    val selectedType: TransactionType? = null,
-    val selectedPaymentMethod: PaymentMethod? = null,
-    val searchQuery: String = "",
 )
 
 data class MoneyTrackUiState(
@@ -72,10 +59,10 @@ data class MoneyTrackUiState(
     val selectedMonth: Int = Calendar.getInstance().get(Calendar.MONTH),
     val chartIncomeTotal: Long = 0L,
     val chartExpenseTotal: Long = 0L,
-    val reportFilter: ReportFilterState = ReportFilterState(),
-    val filteredTransactions: List<TransactionEntity> = emptyList(),
-    val filteredIncomeTotal: Long = 0L,
-    val filteredExpenseTotal: Long = 0L,
+    val savingsAccounts: List<SavingsAccountEntity> = emptyList(),
+    val totalSavingsBalance: Long = 0L,
+    val billItems: List<BillItemEntity> = emptyList(),
+    val totalUnpaidBills: Long = 0L,
     val settings: UserSettings = UserSettings(),
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     val appVersionName: String = BuildConfig.VERSION_NAME,
@@ -93,44 +80,46 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
 
     private val database = MoneyTrackDatabase.getInstance(application)
     private val transactionRepository = TransactionRepository(database.transactionDao())
+    private val reportRepository = ReportRepository(
+        database.savingsAccountDao(),
+        database.billItemDao(),
+    )
     private val preferencesRepository = UserPreferencesRepository(application)
 
     private val selectedYearMonth = MutableStateFlow(
         Calendar.getInstance().let { it.get(Calendar.YEAR) to it.get(Calendar.MONTH) },
     )
-    private val reportFilterState = MutableStateFlow(ReportFilterState())
     private val updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     private val isSettingsLoaded = MutableStateFlow(false)
     private val isPinUnlocked = MutableStateFlow(false)
 
     private val baseDataFlow = combine(
         transactionRepository.allTransactions,
+        reportRepository.allSavingsAccounts,
+        reportRepository.allBills,
         preferencesRepository.settingsFlow,
         selectedYearMonth,
-        reportFilterState,
-        updateCheckState,
-    ) { transactions, settings, (year, month), filter, updateState ->
+    ) { transactions, savings, bills, settings, (year, month) ->
         BaseSnapshot(
             transactions = transactions,
+            savings = savings,
+            bills = bills,
             settings = settings,
             year = year,
             month = month,
-            filter = filter,
-            updateState = updateState,
         )
     }
 
     val uiState: StateFlow<MoneyTrackUiState> = combine(
         baseDataFlow,
+        updateCheckState,
         isSettingsLoaded,
         isPinUnlocked,
-    ) { base, loaded, unlocked ->
+    ) { base, updateState, loaded, unlocked ->
         val transactions = base.transactions
         val settings = base.settings
         val year = base.year
         val month = base.month
-        val filter = base.filter
-        val updateState = base.updateState
 
         val nowCal = Calendar.getInstance()
         val nowYear = nowCal.get(Calendar.YEAR)
@@ -174,18 +163,28 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        val filtered = applyReportFilter(transactions, filter)
-        val filteredIncome = filtered.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
-        val filteredExpense = filtered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+        var cashSavings = 0L
+        var digitalSavings = 0L
+        for (acc in base.savings) {
+            if (acc.category == SavingsCategory.TUNAI) {
+                cashSavings += acc.balance
+            } else {
+                digitalSavings += acc.balance
+            }
+        }
+        val totalSavings = cashSavings + digitalSavings
+        val totalUnpaid = base.bills.filter { !it.isPaid }.sumOf { it.amount }
+        val combinedCashBalance = (cashIncome - cashExpense) + cashSavings
+        val combinedTransferBalance = (transferIncome - transferExpense) + digitalSavings
 
         MoneyTrackUiState(
             isSettingsLoaded = loaded,
             isPinUnlocked = unlocked || !settings.pinEnabled || !settings.hasPinConfigured,
             allTransactions = transactions,
             recentTransactions = transactions.take(8),
-            totalBalance = totalIncome - totalExpense,
-            cashBalance = cashIncome - cashExpense,
-            transferBalance = transferIncome - transferExpense,
+            totalBalance = combinedCashBalance + combinedTransferBalance,
+            cashBalance = combinedCashBalance,
+            transferBalance = combinedTransferBalance,
             totalIncomeAllTime = totalIncome,
             totalExpenseAllTime = totalExpense,
             currentMonthIncome = currentMonthIncome,
@@ -194,10 +193,10 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             selectedMonth = month,
             chartIncomeTotal = chartMonthIncome,
             chartExpenseTotal = chartMonthExpense,
-            reportFilter = filter,
-            filteredTransactions = filtered,
-            filteredIncomeTotal = filteredIncome,
-            filteredExpenseTotal = filteredExpense,
+            savingsAccounts = base.savings,
+            totalSavingsBalance = totalSavings,
+            billItems = base.bills,
+            totalUnpaidBills = totalUnpaid,
             settings = settings,
             updateCheckState = updateState,
         )
@@ -283,6 +282,85 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // Simpanan (Rekening, Kartu Emoney, Dompet Digital)
+    fun saveSavingsAccount(
+        existingId: Long? = null,
+        name: String,
+        category: SavingsCategory,
+        accountNumber: String,
+        balance: Long,
+        note: String,
+    ) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            reportRepository.saveAccount(
+                SavingsAccountEntity(
+                    id = existingId ?: 0L,
+                    name = name.trim(),
+                    category = category,
+                    accountNumber = accountNumber.trim(),
+                    balance = balance.coerceAtLeast(0L),
+                    note = note.trim(),
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    fun deleteSavingsAccount(account: SavingsAccountEntity) {
+        viewModelScope.launch {
+            reportRepository.deleteAccount(account)
+        }
+    }
+
+    // Tagihan (Hutang, Tagihan Bulanan, Langganan Bulanan)
+    fun saveBillItem(
+        existingId: Long? = null,
+        title: String,
+        kind: BillKind,
+        amount: Long,
+        dueDayOfMonth: Int,
+        dueDateText: String,
+        counterparty: String,
+        isPaid: Boolean,
+        note: String,
+    ) {
+        if (title.isBlank() || amount <= 0L) return
+        viewModelScope.launch {
+            reportRepository.saveBill(
+                BillItemEntity(
+                    id = existingId ?: 0L,
+                    title = title.trim(),
+                    kind = kind,
+                    amount = amount,
+                    dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+                    dueDateText = dueDateText.trim(),
+                    counterparty = counterparty.trim(),
+                    isPaid = isPaid,
+                    note = note.trim(),
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    fun toggleBillPaid(bill: BillItemEntity) {
+        viewModelScope.launch {
+            reportRepository.saveBill(
+                bill.copy(
+                    isPaid = !bill.isPaid,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    fun deleteBillItem(bill: BillItemEntity) {
+        viewModelScope.launch {
+            reportRepository.deleteBill(bill)
+        }
+    }
+
     fun shiftChartMonth(deltaMonths: Int) {
         selectedYearMonth.update { (year, month) ->
             val cal = Calendar.getInstance().apply {
@@ -293,40 +371,6 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             }
             cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
         }
-    }
-
-    fun setDatePreset(preset: DateFilterPreset) {
-        reportFilterState.update { it.copy(datePreset = preset) }
-    }
-
-    fun setCustomDateRange(startMillis: Long?, endMillis: Long?) {
-        reportFilterState.update {
-            it.copy(
-                datePreset = if (startMillis != null && endMillis != null) DateFilterPreset.CUSTOM else it.datePreset,
-                customStartMillis = startMillis,
-                customEndMillis = endMillis,
-            )
-        }
-    }
-
-    fun setCategoryFilter(category: TransactionCategory?) {
-        reportFilterState.update { it.copy(selectedCategory = category) }
-    }
-
-    fun setTypeFilter(type: TransactionType?) {
-        reportFilterState.update { it.copy(selectedType = type) }
-    }
-
-    fun setPaymentMethodFilter(method: PaymentMethod?) {
-        reportFilterState.update { it.copy(selectedPaymentMethod = method) }
-    }
-
-    fun setSearchQuery(query: String) {
-        reportFilterState.update { it.copy(searchQuery = query) }
-    }
-
-    fun resetReportFilters() {
-        reportFilterState.value = ReportFilterState(datePreset = DateFilterPreset.ALL)
     }
 
     fun updateProfile(name: String, email: String) {
@@ -375,73 +419,12 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun buildCsvExport(): String {
-        val sb = StringBuilder()
-        sb.appendLine("Tanggal,Judul,Tipe,Kategori,Metode,Nominal,Catatan")
-        for (tx in uiState.value.filteredTransactions) {
-            val dateStr = Formatters.formatFullDate(tx.timestamp)
-            val cleanTitle = tx.title.replace("\"", "\"\"")
-            val cleanNote = tx.note.replace("\"", "\"\"")
-            sb.appendLine(
-                "\"$dateStr\",\"$cleanTitle\",\"${tx.type.label}\",\"${tx.category.label}\",\"${tx.paymentMethod.label}\",${tx.amount},\"$cleanNote\"",
-            )
-        }
-        return sb.toString()
-    }
-
-    private fun applyReportFilter(
-        transactions: List<TransactionEntity>,
-        filter: ReportFilterState,
-    ): List<TransactionEntity> {
-        val now = Calendar.getInstance()
-        val todayMillis = now.timeInMillis
-        val nowYear = now.get(Calendar.YEAR)
-        val nowMonth = now.get(Calendar.MONTH)
-        val sevenDaysAgo = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, -6)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        val query = filter.searchQuery.trim().lowercase()
-
-        return transactions.filter { tx ->
-            val matchesDate = when (filter.datePreset) {
-                DateFilterPreset.ALL -> true
-                DateFilterPreset.TODAY -> Formatters.isSameDay(tx.timestamp, todayMillis)
-                DateFilterPreset.LAST_7_DAYS -> tx.timestamp >= sevenDaysAgo
-                DateFilterPreset.THIS_MONTH -> Formatters.isInMonth(tx.timestamp, nowYear, nowMonth)
-                DateFilterPreset.CUSTOM -> {
-                    val start = filter.customStartMillis
-                    val end = filter.customEndMillis
-                    if (start != null && end != null) {
-                        val endOfDay = end + 86_399_999L
-                        tx.timestamp in start..endOfDay
-                    } else {
-                        true
-                    }
-                }
-            }
-            val matchesCategory = filter.selectedCategory == null || tx.category == filter.selectedCategory
-            val matchesType = filter.selectedType == null || tx.type == filter.selectedType
-            val matchesMethod = filter.selectedPaymentMethod == null || tx.paymentMethod == filter.selectedPaymentMethod
-            val matchesQuery = query.isEmpty() ||
-                tx.title.lowercase().contains(query) ||
-                tx.category.label.lowercase().contains(query) ||
-                tx.note.lowercase().contains(query)
-
-            matchesDate && matchesCategory && matchesType && matchesMethod && matchesQuery
-        }
-    }
-
     private data class BaseSnapshot(
         val transactions: List<TransactionEntity>,
+        val savings: List<SavingsAccountEntity>,
+        val bills: List<BillItemEntity>,
         val settings: UserSettings,
         val year: Int,
         val month: Int,
-        val filter: ReportFilterState,
-        val updateState: UpdateCheckState,
     )
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallet
 import androidx.compose.material3.Button
@@ -354,8 +354,8 @@ fun HomeScreen(
                                 .testTag("home_cash_balance_card"),
                         )
                         WalletSplitCard(
-                            title = "Saldo Transfer",
-                            subtitle = "Bank & E-Wallet",
+                            title = "Saldo Tabungan",
+                            subtitle = "Rekening & E-Wallet",
                             amount = state.transferBalance,
                             accentColor = TransferBlue,
                             icon = Icons.Rounded.AccountBalance,
@@ -452,7 +452,7 @@ fun HomeScreen(
                     )
                     if (state.allTransactions.isNotEmpty()) {
                         TextButton(onClick = onSeeAllReports) {
-                            Text("Lihat Semua")
+                            Text("Simpanan & Tagihan")
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -489,7 +489,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ReceiptLong,
+                                    imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(32.dp),

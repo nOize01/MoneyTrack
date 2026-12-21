@@ -8,7 +8,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 object Formatters {
-    private val indonesiaLocale = Locale("id", "ID")
+    private val indonesiaLocale = Locale.forLanguageTag("id-ID")
     private val numberFormat = NumberFormat.getNumberInstance(indonesiaLocale)
 
     private val shortDateFormat = SimpleDateFormat("dd MMM", indonesiaLocale)
