@@ -63,4 +63,9 @@ enum class BillKind(
         icon = Icons.Rounded.Subscriptions,
         accentColor = Color(0xFF66ACE0),
     ),
+    PIUTANG(
+        label = "Piutang",
+        icon = Icons.Rounded.AccountBalanceWallet,
+        accentColor = Color(0xFF1E9D6F),
+    ),
 }

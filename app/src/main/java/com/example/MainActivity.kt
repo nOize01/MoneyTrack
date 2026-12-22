@@ -23,14 +23,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -44,12 +49,14 @@ import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.model.ThemeMode
 import com.example.ui.MoneyTrackViewModel
+import com.example.ui.auth.signOutUser
 import com.example.ui.components.MoneyTrackBottomBar
 import com.example.ui.components.MoneyTrackNavigationRail
 import com.example.ui.components.MoneyTrackTab
 import com.example.ui.components.SavingsAccountDialog
 import com.example.ui.components.TransactionModalSheet
 import com.example.ui.screens.AccountDetailScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PinLockScreen
@@ -57,6 +64,9 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ReportScreen
 import com.example.ui.theme.MoneyTrackBlue
 import com.example.ui.theme.MoneyTrackTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 private const val ROUTE_ACCOUNT_DETAIL = "account_detail/{accountId}"
@@ -66,45 +76,72 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val viewModel: MoneyTrackViewModel = viewModel()
-            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
-            val isDark = when (uiState.settings.themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUser = auth.currentUser
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose {
+                    Firebase.auth.removeAuthStateListener(listener)
+                }
             }
 
-            MoneyTrackTheme(darkTheme = isDark) {
-                AnimatedContent(
-                    targetState = Triple(
-                        uiState.isSettingsLoaded,
-                        uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
-                        uiState.isPinUnlocked,
-                    ),
-                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                    label = "app_lock_gate",
-                ) { (loaded, pinRequired, unlocked) ->
-                    when {
-                        !loaded -> {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(color = MoneyTrackBlue)
+            if (currentUser == null) {
+                MoneyTrackTheme(darkTheme = isSystemInDarkTheme()) {
+                    AuthScreen(
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                    )
+                }
+            } else {
+                val uid = currentUser!!.uid
+                key(uid) {
+                    val context = LocalContext.current
+                    val viewModel: MoneyTrackViewModel = viewModel(
+                        key = uid,
+                        factory = MoneyTrackViewModel.factory(context.applicationContext, uid),
+                    )
+                    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                    val isDark = when (uiState.settings.themeMode) {
+                        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                        ThemeMode.LIGHT -> false
+                        ThemeMode.DARK -> true
+                    }
+
+                    MoneyTrackTheme(darkTheme = isDark) {
+                        AnimatedContent(
+                            targetState = Triple(
+                                uiState.isSettingsLoaded,
+                                uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
+                                uiState.isPinUnlocked,
+                            ),
+                            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
+                            label = "app_lock_gate",
+                        ) { (loaded, pinRequired, unlocked) ->
+                            when {
+                                !loaded -> {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(color = MoneyTrackBlue)
+                                    }
+                                }
+                                pinRequired && !unlocked -> {
+                                    PinLockScreen(
+                                        userName = uiState.settings.userName,
+                                        onVerifyPin = viewModel::verifyPin,
+                                    )
+                                }
+                                else -> {
+                                    MoneyTrackApp(
+                                        viewModel = viewModel,
+                                        isDarkTheme = isDark,
+                                    )
+                                }
                             }
-                        }
-                        pinRequired && !unlocked -> {
-                            PinLockScreen(
-                                userName = uiState.settings.userName,
-                                onVerifyPin = viewModel::verifyPin,
-                            )
-                        }
-                        else -> {
-                            MoneyTrackApp(
-                                viewModel = viewModel,
-                                isDarkTheme = isDark,
-                            )
                         }
                     }
                 }
@@ -118,6 +155,8 @@ fun MoneyTrackApp(
     viewModel: MoneyTrackViewModel,
     isDarkTheme: Boolean,
 ) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -132,6 +171,14 @@ fun MoneyTrackApp(
     var editingDetailAccount by remember { mutableStateOf<SavingsAccountEntity?>(null) }
 
     val isOnAccountDetail = currentRoute?.startsWith("account_detail/") == true
+
+    LaunchedEffect(uiState.cloudError) {
+        val err = uiState.cloudError
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            viewModel.dismissCloudError()
+        }
+    }
 
     fun navigateToTab(tab: MoneyTrackTab) {
         navController.navigate(tab.route) {
@@ -331,6 +378,13 @@ fun MoneyTrackApp(
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar("Semua catatan transaksi telah dihapus")
                                 }
+                            },
+                            onSignOut = {
+                                signOutUser(
+                                    credentialManager = credentialManager,
+                                    scope = coroutineScope,
+                                    beforeFirebaseSignOut = { viewModel.stopCloudListeners() },
+                                )
                             },
                         )
                     }

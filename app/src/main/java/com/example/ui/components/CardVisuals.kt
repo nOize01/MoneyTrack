@@ -206,13 +206,18 @@ object ReportCardStyles {
                     secondary = Color(0xFF1E3469),
                     badgeAccent = Color(0xFF2563EB),
                 )
+                BillKind.PIUTANG -> CardVisualStyle(
+                    primary = Color(0xFF138A63),
+                    secondary = Color(0xFF0A523B),
+                    badgeAccent = Color(0xFF0E9F6E),
+                )
             }
         }
     }
 
     fun dueCountdownLabel(dueDayOfMonth: Int, isPaid: Boolean, customDueText: String, kind: BillKind): String {
-        if (isPaid) return "Lunas"
-        if (kind == BillKind.HUTANG && customDueText.isNotBlank()) return customDueText
+        if (isPaid) return if (kind == BillKind.PIUTANG) "Kembali" else "Lunas"
+        if ((kind == BillKind.HUTANG || kind == BillKind.PIUTANG) && customDueText.isNotBlank()) return customDueText
 
         val today = Calendar.getInstance()
         val todayDay = today.get(Calendar.DAY_OF_MONTH)

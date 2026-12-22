@@ -2,12 +2,18 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +23,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,29 +43,49 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.example.data.local.TransactionEntity
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
@@ -73,7 +101,6 @@ import com.example.ui.theme.MoneyTrackBlue
 import com.example.ui.theme.MoneyTrackBlueNavy
 import com.example.util.Formatters
 import java.util.Locale
-import kotlin.math.roundToInt
 
 private enum class ChartHeroTab(val label: String) {
     RINGKASAN("Ringkasan"),
@@ -101,18 +128,41 @@ fun ChartScreen(
     var selectedFlowType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var hideAmounts by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
-    var selectedSliceId by remember(state.selectedYear, state.selectedMonth, activeTab, selectedFlowType) {
+    var showDateRangePicker by remember { mutableStateOf(false) }
+    var customStartMillis by remember { mutableStateOf<Long?>(null) }
+    var customEndMillis by remember { mutableStateOf<Long?>(null) }
+    val isCustomRange = customStartMillis != null && customEndMillis != null
+    var selectedSliceId by remember(
+        state.selectedYear,
+        state.selectedMonth,
+        customStartMillis,
+        customEndMillis,
+        activeTab,
+        selectedFlowType,
+    ) {
         mutableStateOf<String?>(null)
     }
 
-    val monthlyTransactions = remember(state.allTransactions, state.selectedYear, state.selectedMonth) {
-        state.allTransactions.filter {
-            Formatters.isInMonth(it.timestamp, state.selectedYear, state.selectedMonth)
+    val periodTransactions = remember(
+        state.allTransactions,
+        state.selectedYear,
+        state.selectedMonth,
+        customStartMillis,
+        customEndMillis,
+    ) {
+        val start = customStartMillis
+        val end = customEndMillis
+        if (start != null && end != null) {
+            state.allTransactions.filter { Formatters.isInDateRange(it.timestamp, start, end) }
+        } else {
+            state.allTransactions.filter {
+                Formatters.isInMonth(it.timestamp, state.selectedYear, state.selectedMonth)
+            }
         }
     }
 
-    val filteredTransactions = remember(monthlyTransactions, selectedFlowType) {
-        monthlyTransactions.filter { it.type == selectedFlowType }
+    val filteredTransactions = remember(periodTransactions, selectedFlowType) {
+        periodTransactions.filter { it.type == selectedFlowType }
     }
 
     val categoryBreakdown = remember(filteredTransactions) {
@@ -130,7 +180,7 @@ fun ChartScreen(
             .sortedByDescending { it.amount }
     }
 
-    val donutSlices = remember(monthlyTransactions, selectedFlowType, categoryBreakdown) {
+    val donutSlices = remember(periodTransactions, selectedFlowType, categoryBreakdown) {
         categoryBreakdown.map { row ->
             DonutSlice(
                 id = row.category.name,
@@ -145,18 +195,43 @@ fun ChartScreen(
 
     val selectedSlice = donutSlices.firstOrNull { it.id == selectedSliceId }
 
-    val monthIncome = state.chartIncomeTotal
-    val monthExpense = state.chartExpenseTotal
+    val periodIncome = remember(periodTransactions) {
+        periodTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+    }
+    val periodExpense = remember(periodTransactions) {
+        periodTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+    }
+    val monthIncome = if (isCustomRange) periodIncome else state.chartIncomeTotal
+    val monthExpense = if (isCustomRange) periodExpense else state.chartExpenseTotal
     val monthNet = monthIncome - monthExpense
     val monthlyBudget = state.settings.monthlyBudget.coerceAtLeast(0L)
     val remainingBudget = monthlyBudget - monthExpense
     val budgetUsedRatio = if (monthlyBudget > 0L) (monthExpense.toFloat() / monthlyBudget.toFloat()) else 0f
     val budgetUsedPercent = (budgetUsedRatio * 100f).roundToInt()
-    val remainingDays = Formatters.remainingDaysInMonth(state.selectedYear, state.selectedMonth)
-    val elapsedDays = Formatters.elapsedDaysInMonth(state.selectedYear, state.selectedMonth)
+    val remainingDays = if (isCustomRange) {
+        Formatters.inclusiveDaysBetween(customStartMillis!!, customEndMillis!!)
+    } else {
+        Formatters.remainingDaysInMonth(state.selectedYear, state.selectedMonth)
+    }
+    val elapsedDays = if (isCustomRange) {
+        Formatters.inclusiveDaysBetween(customStartMillis!!, customEndMillis!!)
+    } else {
+        Formatters.elapsedDaysInMonth(state.selectedYear, state.selectedMonth)
+    }
     val safePerDay = if (remainingBudget > 0L) remainingBudget / remainingDays else 0L
     val averagePerDay = filteredTransactions.sumOf { it.amount } / elapsedDays.coerceAtLeast(1)
     val largestTx = filteredTransactions.maxByOrNull { it.amount }
+    val periodHeaderTitle = if (isCustomRange) {
+        if (Formatters.isSameDay(customStartMillis!!, customEndMillis!!)) "Tanggal Dipilih"
+        else "Rentang Tanggal"
+    } else {
+        Formatters.formatMonthYear(state.selectedYear, state.selectedMonth)
+    }
+    val periodHeaderSubtitle = if (isCustomRange) {
+        Formatters.formatDateRangeSubtitle(customStartMillis!!, customEndMillis!!)
+    } else {
+        Formatters.formatMonthDateRange(state.selectedYear, state.selectedMonth)
+    }
 
     fun displayMoney(amount: Long): String {
         return if (hideAmounts) "Rp ••••••" else Formatters.formatRupiah(amount)
@@ -174,22 +249,120 @@ fun ChartScreen(
         ),
     )
 
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    val defaultMinOffsetPx = with(density) { 112.dp.toPx() }
+    val defaultMaxOffsetPx = with(density) { 420.dp.toPx() }
+    var minOffsetPx by remember { mutableFloatStateOf(defaultMinOffsetPx) }
+    var maxOffsetPx by remember { mutableFloatStateOf(defaultMaxOffsetPx) }
+    val sheetOffsetPx = remember { Animatable(defaultMaxOffsetPx) }
+    var sheetInitialized by remember { mutableStateOf(false) }
+
+    LaunchedEffect(maxOffsetPx, minOffsetPx) {
+        if (!sheetInitialized) {
+            sheetOffsetPx.snapTo(maxOffsetPx)
+            sheetInitialized = true
+        } else {
+            val clamped = sheetOffsetPx.value.coerceIn(minOffsetPx, maxOffsetPx)
+            if (clamped != sheetOffsetPx.value) {
+                sheetOffsetPx.snapTo(clamped)
+            }
+        }
+    }
+
+    fun snapSheet(expand: Boolean) {
+        scope.launch {
+            sheetOffsetPx.animateTo(
+                targetValue = if (expand) minOffsetPx else maxOffsetPx,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val delta = available.y
+                // Dragging UP -> expand sheet over chart before scrolling inner list
+                if (delta < 0f && sheetOffsetPx.value > minOffsetPx) {
+                    val newOffset = (sheetOffsetPx.value + delta).coerceIn(minOffsetPx, maxOffsetPx)
+                    val consumedY = newOffset - sheetOffsetPx.value
+                    scope.launch { sheetOffsetPx.snapTo(newOffset) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val delta = available.y
+                // Dragging DOWN while list is at top -> collapse sheet back down
+                if (delta > 0f && sheetOffsetPx.value < maxOffsetPx) {
+                    val newOffset = (sheetOffsetPx.value + delta).coerceIn(minOffsetPx, maxOffsetPx)
+                    val consumedY = newOffset - sheetOffsetPx.value
+                    scope.launch { sheetOffsetPx.snapTo(newOffset) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val current = sheetOffsetPx.value
+                if (current > minOffsetPx && current < maxOffsetPx) {
+                    val shouldExpand = when {
+                        available.y < -400f -> true
+                        available.y > 400f -> false
+                        else -> (current - minOffsetPx) < (maxOffsetPx - minOffsetPx) * 0.5f
+                    }
+                    snapSheet(shouldExpand)
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val draggableState = rememberDraggableState { delta ->
+        val newOffset = (sheetOffsetPx.value + delta).coerceIn(minOffsetPx, maxOffsetPx)
+        scope.launch { sheetOffsetPx.snapTo(newOffset) }
+    }
+
+    val collapseProgress = remember(sheetOffsetPx.value, minOffsetPx, maxOffsetPx) {
+        val span = (maxOffsetPx - minOffsetPx).coerceAtLeast(1f)
+        ((maxOffsetPx - sheetOffsetPx.value) / span).coerceIn(0f, 1f)
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(heroGradient),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .clipToBounds(),
         ) {
-            // Top Dark Hero Area
+            // Top Dark Hero Area (fixed behind draggable sheet)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
+                    .padding(top = 10.dp)
+                    .onGloballyPositioned { coords ->
+                        val measured = coords.size.height.toFloat()
+                        if (measured > minOffsetPx + 80f) {
+                            maxOffsetPx = measured
+                        }
+                    },
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // Brand Avatar + Title + 3 Translucent Circular Action Buttons
@@ -232,9 +405,10 @@ fun ChartScreen(
                     ) {
                         HeroCircleActionButton(
                             icon = Icons.Rounded.CalendarToday,
-                            contentDescription = "Bulan Ini",
-                            onClick = onResetToCurrentMonth,
-                            modifier = Modifier.testTag("chart_reset_month"),
+                            contentDescription = "Pilih Tanggal atau Rentang",
+                            active = isCustomRange,
+                            onClick = { showDateRangePicker = true },
+                            modifier = Modifier.testTag("chart_open_calendar"),
                         )
                         HeroCircleActionButton(
                             icon = if (hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -254,7 +428,16 @@ fun ChartScreen(
 
                 // Underlined Hero Tabs: Ringkasan | Analisis | Anggaran
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            // Keep header + tabs visible when sheet is dragged all the way up
+                            val yInParent = with(density) { 10.dp.toPx() + 48.dp.toPx() + 10.dp.toPx() }
+                            val desiredMin = yInParent + coords.size.height.toFloat() + with(density) { 6.dp.toPx() }
+                            if (desiredMin > 0f) {
+                                minOffsetPx = desiredMin
+                            }
+                        },
                 ) {
                     ChartHeroTab.entries.forEach { tab ->
                         val isSelected = activeTab == tab
@@ -293,24 +476,36 @@ fun ChartScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer { alpha = 1f - (collapseProgress * 0.85f) },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HeroCircleActionButton(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "Bulan Sebelumnya",
-                        onClick = onPreviousMonth,
+                        onClick = {
+                            if (isCustomRange) {
+                                customStartMillis = null
+                                customEndMillis = null
+                            }
+                            onPreviousMonth()
+                        },
                         modifier = Modifier.testTag("chart_prev_month"),
                     )
 
                     AnimatedContent(
-                        targetState = Formatters.formatMonthYear(state.selectedYear, state.selectedMonth) to
-                            Formatters.formatMonthDateRange(state.selectedYear, state.selectedMonth),
+                        targetState = periodHeaderTitle to periodHeaderSubtitle,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "chart_month_label",
                     ) { (monthTitle, rangeSubtitle) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showDateRangePicker = true }
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
                             Text(
                                 text = monthTitle,
                                 style = MaterialTheme.typography.titleSmall,
@@ -320,7 +515,7 @@ fun ChartScreen(
                             Text(
                                 text = rangeSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.65f),
+                                color = if (isCustomRange) ChartHeroAccent else Color.White.copy(alpha = 0.65f),
                             )
                         }
                     }
@@ -328,7 +523,13 @@ fun ChartScreen(
                     HeroCircleActionButton(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "Bulan Berikutnya",
-                        onClick = onNextMonth,
+                        onClick = {
+                            if (isCustomRange) {
+                                customStartMillis = null
+                                customEndMillis = null
+                            }
+                            onNextMonth()
+                        },
                         modifier = Modifier.testTag("chart_next_month"),
                     )
                 }
@@ -338,6 +539,9 @@ fun ChartScreen(
                     targetState = activeTab,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "chart_hero_body",
+                    modifier = Modifier.graphicsLayer {
+                        alpha = 1f - (collapseProgress * 0.9f)
+                    },
                 ) { tab ->
                     Column(
                         modifier = Modifier
@@ -378,9 +582,13 @@ fun ChartScreen(
                                 val deficit = monthNet < 0L
                                 SemiCircularGauge(
                                     progress = spendRatio,
-                                    topLabel = if (deficit) "Defisit bulan ini" else "Arus kas bersih",
+                                    topLabel = if (deficit) {
+                                        if (isCustomRange) "Defisit periode ini" else "Defisit bulan ini"
+                                    } else {
+                                        "Arus kas bersih"
+                                    },
                                     mainValueText = displayMoney(monthNet),
-                                    bottomLabel = if (monthIncome > 0L) "$spendPercent% dari pemasukan" else "${monthlyTransactions.size} transaksi tercatat",
+                                    bottomLabel = if (monthIncome > 0L) "$spendPercent% dari pemasukan" else "${periodTransactions.size} transaksi tercatat",
                                     accentColor = if (deficit) Color(0xFFFF828D) else Color(0xFF47C794),
                                     mainValueColor = if (deficit) Color(0xFFFFD6D9) else Color.White,
                                 )
@@ -453,37 +661,63 @@ fun ChartScreen(
                 }
             }
 
-            // Rounded Bottom Sheet Surface (Matching Reference Screenshot)
+            // Draggable & Expandable Rounded Bottom Sheet Overlay (covers graph when pulled up)
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                    .fillMaxSize()
+                    .offset { IntOffset(0, sheetOffsetPx.value.roundToInt()) }
+                    .nestedScroll(nestedScrollConnection)
+                    .testTag("chart_draggable_sheet"),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 6.dp,
+                shadowElevation = 10.dp,
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    // Subtle Sheet Drag Handle
-                    item {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Dedicated Drag Handle Header (drag or tap to expand/collapse over the chart)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = draggableState,
+                                onDragStopped = { velocity ->
+                                    val shouldExpand = when {
+                                        velocity < -300f -> true
+                                        velocity > 300f -> false
+                                        else -> (sheetOffsetPx.value - minOffsetPx) < (maxOffsetPx - minOffsetPx) * 0.5f
+                                    }
+                                    snapSheet(shouldExpand)
+                                },
+                            )
+                            .clickable {
+                                val currentlyExpanded = (sheetOffsetPx.value - minOffsetPx) < (maxOffsetPx - minOffsetPx) * 0.5f
+                                snapSheet(!currentlyExpanded)
+                            }
+                            .padding(top = 12.dp, bottom = 10.dp)
+                            .testTag("chart_sheet_drag_handle"),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(38.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(MaterialTheme.colorScheme.outlineVariant),
-                            )
-                        }
+                                .width(42.dp)
+                                .height(4.5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
                     }
+
+                    val bottomPadDp = with(density) { minOffsetPx.toDp() } + 16.dp
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 2.dp,
+                            bottom = bottomPadDp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
 
                     // Segmented Toggle: Pengeluaran | Pemasukan + Action Button
                     item {
@@ -639,7 +873,11 @@ fun ChartScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = "Belum ada ${selectedFlowType.label.lowercase()} di bulan ini",
+                                        text = if (isCustomRange) {
+                                            "Belum ada ${selectedFlowType.label.lowercase()} di tanggal ini"
+                                        } else {
+                                            "Belum ada ${selectedFlowType.label.lowercase()} di bulan ini"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         textAlign = TextAlign.Center,
@@ -690,6 +928,7 @@ fun ChartScreen(
 
                     item { Spacer(modifier = Modifier.height(14.dp)) }
                 }
+                }
             }
         }
     }
@@ -699,6 +938,107 @@ fun ChartScreen(
             currentBudget = monthlyBudget,
             onDismiss = { showBudgetDialog = false },
             onSave = onUpdateBudget,
+        )
+    }
+
+    if (showDateRangePicker) {
+        ChartDateRangePickerDialog(
+            initialStartLocalMillis = customStartMillis,
+            initialEndLocalMillis = customEndMillis,
+            onDismiss = { showDateRangePicker = false },
+            onResetToCurrentMonth = {
+                customStartMillis = null
+                customEndMillis = null
+                onResetToCurrentMonth()
+                showDateRangePicker = false
+            },
+            onApply = { startLocal, endLocal ->
+                customStartMillis = startLocal
+                customEndMillis = endLocal
+                showDateRangePicker = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChartDateRangePickerDialog(
+    initialStartLocalMillis: Long?,
+    initialEndLocalMillis: Long?,
+    onDismiss: () -> Unit,
+    onResetToCurrentMonth: () -> Unit,
+    onApply: (startLocalMillis: Long, endLocalMillis: Long) -> Unit,
+) {
+    val pickerState = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStartLocalMillis,
+        initialSelectedEndDateMillis = initialEndLocalMillis,
+    )
+
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = pickerState.selectedStartDateMillis != null,
+                onClick = {
+                    val startUtc = pickerState.selectedStartDateMillis ?: return@TextButton
+                    val endUtc = pickerState.selectedEndDateMillis ?: startUtc
+                    onApply(
+                        Formatters.utcPickerMillisToLocalDayStart(startUtc),
+                        Formatters.utcPickerMillisToLocalDayEnd(endUtc),
+                    )
+                },
+                modifier = Modifier.testTag("chart_calendar_apply"),
+            ) {
+                Text("Terapkan")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = onResetToCurrentMonth,
+                    modifier = Modifier.testTag("chart_calendar_reset_month"),
+                ) {
+                    Text("Bulan Ini")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Batal")
+                }
+            }
+        },
+    ) {
+        DateRangePicker(
+            state = pickerState,
+            title = {
+                Text(
+                    text = "Pilih Tanggal atau Rentang",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp),
+                )
+            },
+            headline = {
+                val s = pickerState.selectedStartDateMillis
+                val e = pickerState.selectedEndDateMillis
+                val label = when {
+                    s != null && e != null -> Formatters.formatDateRangeSubtitle(
+                        Formatters.utcPickerMillisToLocalDayStart(s),
+                        Formatters.utcPickerMillisToLocalDayEnd(e),
+                    )
+                    s != null -> Formatters.formatFullDate(Formatters.utcPickerMillisToLocalDayStart(s))
+                    else -> "Ketuk 1 tanggal atau rentang tanggal"
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                )
+            },
+            showModeToggle = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(480.dp),
         )
     }
 }

@@ -24,9 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -95,6 +96,7 @@ fun ProfileScreen(
     onSavePin: (String, Boolean) -> Unit,
     onCheckUpdatesNow: () -> Unit,
     onClearAllData: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -103,6 +105,7 @@ fun ProfileScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var enablePinAfterSave by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showSignOutConfirmDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -200,6 +203,85 @@ fun ProfileScreen(
                                 color = ExpenseCoral,
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+                }
+            }
+
+            // Akun & Sinkronisasi Cloud Card
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.testTag("profile_cloud_sync_card"),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(IncomeEmerald.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = IncomeEmerald,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Akun & Sinkronisasi Cloud",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = when {
+                                        state.cloudError != null -> state.cloudError
+                                        state.isCloudSyncing -> "Menyinkronkan data..."
+                                        state.isCloudSynced -> "Aktif • ${state.authEmail.ifBlank { state.settings.userEmail }}"
+                                        else -> state.authEmail.ifBlank { state.settings.userEmail }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (state.cloudError != null) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Masuk dengan email yang sama di perangkat lain untuk membuka seluruh saldo, rekening, transaksi, dan anggaran secara otomatis.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        OutlinedButton(
+                            onClick = { showSignOutConfirmDialog = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseCoral),
+                            border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_sign_out_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Keluar Akun")
                         }
                     }
                 }
@@ -347,52 +429,9 @@ fun ProfileScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    text = "Versi terpasang: v${state.appVersionName} (Build ${state.appVersionCode})",
+                                    text = "Versi terpasang: v${state.appVersionName}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = {
-                                context.startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse(MoneyTrackViewModel.GITHUB_REPO_URL),
-                                    ),
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Sumber Rilis GitHub",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        text = MoneyTrackViewModel.GITHUB_REPO_URL,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MoneyTrackBlue,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = "Buka GitHub",
-                                    tint = MoneyTrackBlue,
-                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -850,7 +889,7 @@ fun ProfileScreen(
             onDismissRequest = { showClearConfirmDialog = false },
             title = { Text("Hapus Semua Transaksi?") },
             text = {
-                Text("Seluruh catatan pemasukan dan pengeluaran di database lokal akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.")
+                Text("Seluruh catatan pemasukan dan pengeluaran yang tersinkron di akun cloud kamu akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.")
             },
             confirmButton = {
                 TextButton(
@@ -864,6 +903,32 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
+
+    if (showSignOutConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirmDialog = false },
+            title = { Text("Keluar dari Akun?") },
+            text = {
+                Text("Data kamu tetap tersimpan aman di cloud (${state.authEmail.ifBlank { state.settings.userEmail }}). Masuk kembali kapan saja untuk melanjutkan sinkronisasi.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirmDialog = false
+                        onSignOut()
+                    },
+                    modifier = Modifier.testTag("confirm_sign_out_button"),
+                ) {
+                    Text("Keluar", color = ExpenseCoral)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirmDialog = false }) {
                     Text("Batal")
                 }
             },

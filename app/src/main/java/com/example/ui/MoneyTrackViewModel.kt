@@ -1,8 +1,11 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.BuildConfig
 import com.example.data.local.BillItemEntity
 import com.example.data.local.MoneyTrackDatabase
@@ -18,19 +21,22 @@ import com.example.data.model.TransactionType
 import com.example.data.preferences.PinHasher
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserSettings
+import com.example.data.remote.CloudStreamResult
+import com.example.data.remote.FirestoreSyncRepository
+import com.example.data.remote.FirestoreUserSettings
 import com.example.data.remote.GitHubUpdateClient
 import com.example.data.remote.UpdateCheckState
 import com.example.data.remote.VersionComparator
-import com.example.data.repository.ReportRepository
-import com.example.data.repository.TransactionRepository
 import com.example.domain.BalanceCalculator
 import com.example.util.Formatters
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -47,6 +53,10 @@ data class DonutSlice(
 data class MoneyTrackUiState(
     val isSettingsLoaded: Boolean = false,
     val isPinUnlocked: Boolean = false,
+    val isCloudSyncing: Boolean = true,
+    val isCloudSynced: Boolean = false,
+    val cloudError: String? = null,
+    val authEmail: String = "",
     val allTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
     val totalBalance: Long = 0L,
@@ -70,26 +80,42 @@ data class MoneyTrackUiState(
     val appVersionCode: Int = BuildConfig.VERSION_CODE,
 )
 
-class MoneyTrackViewModel(application: Application) : AndroidViewModel(application) {
+class MoneyTrackViewModel(
+    appContext: Context,
+    private val userId: String,
+    private val syncRepository: FirestoreSyncRepository = FirestoreSyncRepository(appContext),
+) : ViewModel() {
 
     companion object {
         const val GITHUB_OWNER = "nOize01"
         const val GITHUB_REPO = "MoneyTrack"
         const val GITHUB_REPO_URL = "https://github.com/nOize01/MoneyTrack"
         const val GITHUB_RELEASES_URL = "https://github.com/nOize01/MoneyTrack/releases"
+
+        fun factory(context: Context, userId: String): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                MoneyTrackViewModel(
+                    appContext = context.applicationContext,
+                    userId = userId,
+                )
+            }
+        }
     }
 
-    private val database = MoneyTrackDatabase.getInstance(application)
-    private val transactionRepository = TransactionRepository(
-        dao = database.transactionDao(),
-        savingsDao = database.savingsAccountDao(),
-        database = database,
-    )
-    private val reportRepository = ReportRepository(
-        database.savingsAccountDao(),
-        database.billItemDao(),
-    )
-    private val preferencesRepository = UserPreferencesRepository(application)
+    private val localDb = MoneyTrackDatabase.getInstance(appContext)
+    private val preferencesRepository = UserPreferencesRepository(appContext)
+
+    private val authUser = Firebase.auth.currentUser
+    private val authEmailValue = authUser?.email.orEmpty()
+
+    private val cloudTransactions = MutableStateFlow<List<TransactionEntity>>(emptyList())
+    private val cloudAccounts = MutableStateFlow<List<SavingsAccountEntity>>(emptyList())
+    private val cloudBills = MutableStateFlow<List<BillItemEntity>>(emptyList())
+    private val cloudSettings = MutableStateFlow<FirestoreUserSettings?>(null)
+    private val isCloudSyncing = MutableStateFlow(true)
+    private val isCloudSynced = MutableStateFlow(false)
+    private val cloudError = MutableStateFlow<String?>(null)
+    private val localSettings = MutableStateFlow(UserSettings())
 
     private val selectedYearMonth = MutableStateFlow(
         Calendar.getInstance().let { it.get(Calendar.YEAR) to it.get(Calendar.MONTH) },
@@ -98,33 +124,195 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     private val isSettingsLoaded = MutableStateFlow(false)
     private val isPinUnlocked = MutableStateFlow(false)
 
-    private val baseDataFlow = combine(
-        transactionRepository.allTransactions,
-        reportRepository.allSavingsAccounts,
-        reportRepository.allBills,
-        preferencesRepository.settingsFlow,
-        selectedYearMonth,
-    ) { transactions, savings, bills, settings, (year, month) ->
-        BaseSnapshot(
-            transactions = transactions,
-            savings = savings,
-            bills = bills,
-            settings = settings,
-            year = year,
-            month = month,
-        )
+    private val _uiState = MutableStateFlow(MoneyTrackUiState(authEmail = authEmailValue))
+    val uiState: StateFlow<MoneyTrackUiState> = _uiState.asStateFlow()
+
+    private val listenerJobs = mutableListOf<Job>()
+
+    init {
+        viewModelScope.launch {
+            val initialLocal = preferencesRepository.settingsFlow.first()
+            localSettings.value = initialLocal
+            isPinUnlocked.value = !initialLocal.pinEnabled || !initialLocal.hasPinConfigured
+            isSettingsLoaded.value = true
+        }
+
+        // Observe device-local PIN & preferences
+        viewModelScope.launch {
+            preferencesRepository.settingsFlow.collect { prefs ->
+                localSettings.value = prefs
+            }
+        }
+
+        // Combine flows into single UI state
+        viewModelScope.launch {
+            val dataFlow = combine(
+                cloudTransactions,
+                cloudAccounts,
+                cloudBills,
+                cloudSettings,
+                localSettings,
+            ) { transactions, savings, bills, remoteSettings, localPrefs ->
+                DataSnapshot(
+                    transactions = transactions,
+                    savings = savings,
+                    bills = bills,
+                    remoteSettings = remoteSettings,
+                    localPrefs = localPrefs,
+                )
+            }
+            val metaFlow = combine(
+                selectedYearMonth,
+                updateCheckState,
+                isSettingsLoaded,
+                isPinUnlocked,
+            ) { (year, month), updateState, loaded, unlocked ->
+                MetaSnapshot(year, month, updateState, loaded, unlocked)
+            }
+            val statusFlow = combine(
+                isCloudSyncing,
+                isCloudSynced,
+                cloudError,
+            ) { syncing, synced, error ->
+                SyncSnapshot(syncing, synced, error)
+            }
+            combine(dataFlow, metaFlow, statusFlow) { data, meta, sync ->
+                buildUiState(data, meta, sync)
+            }.collect { newState ->
+                _uiState.value = newState
+            }
+        }
+
+        // Initialize cloud profile and migrate any pre-existing Room records if cloud is empty
+        viewModelScope.launch {
+            syncRepository.ensureUserSettingsInitialized(
+                displayName = authUser?.displayName,
+                email = authUser?.email,
+            )
+            try {
+                val localTx = localDb.transactionDao().getAllTransactions().first()
+                val localAcc = localDb.savingsAccountDao().getAllAccounts().first()
+                val localBills = localDb.billItemDao().getAllBills().first()
+                if (localTx.isNotEmpty() || localAcc.isNotEmpty() || localBills.isNotEmpty()) {
+                    syncRepository.migrateLocalIfCloudEmpty(
+                        localTransactions = localTx,
+                        localAccounts = localAcc,
+                        localBills = localBills,
+                    )
+                }
+            } catch (_: Exception) {
+                // Non-fatal: continue with cloud streams
+            }
+        }
+
+        startCloudListeners()
     }
 
-    val uiState: StateFlow<MoneyTrackUiState> = combine(
-        baseDataFlow,
-        updateCheckState,
-        isSettingsLoaded,
-        isPinUnlocked,
-    ) { base, updateState, loaded, unlocked ->
-        val transactions = base.transactions
-        val settings = base.settings
-        val year = base.year
-        val month = base.month
+    private fun startCloudListeners() {
+        stopCloudListeners()
+        var txReady = false
+        var accReady = false
+        var billReady = false
+        var settingsReady = false
+
+        fun markReady() {
+            if (txReady && accReady && billReady && settingsReady) {
+                isCloudSyncing.value = false
+                isCloudSynced.value = true
+            }
+        }
+
+        listenerJobs += viewModelScope.launch {
+            syncRepository.observeTransactions(userId).collect { result ->
+                when (result) {
+                    is CloudStreamResult.Success -> {
+                        cloudTransactions.value = result.data
+                        cloudError.value = null
+                        txReady = true
+                        markReady()
+                    }
+                    is CloudStreamResult.Error -> {
+                        cloudError.value = result.message
+                        isCloudSyncing.value = false
+                    }
+                }
+            }
+        }
+        listenerJobs += viewModelScope.launch {
+            syncRepository.observeSavingsAccounts(userId).collect { result ->
+                when (result) {
+                    is CloudStreamResult.Success -> {
+                        cloudAccounts.value = result.data
+                        accReady = true
+                        markReady()
+                    }
+                    is CloudStreamResult.Error -> {
+                        cloudError.value = result.message
+                        isCloudSyncing.value = false
+                    }
+                }
+            }
+        }
+        listenerJobs += viewModelScope.launch {
+            syncRepository.observeBillItems(userId).collect { result ->
+                when (result) {
+                    is CloudStreamResult.Success -> {
+                        cloudBills.value = result.data
+                        billReady = true
+                        markReady()
+                    }
+                    is CloudStreamResult.Error -> {
+                        cloudError.value = result.message
+                        isCloudSyncing.value = false
+                    }
+                }
+            }
+        }
+        listenerJobs += viewModelScope.launch {
+            syncRepository.observeUserSettings(userId).collect { result ->
+                when (result) {
+                    is CloudStreamResult.Success -> {
+                        cloudSettings.value = result.data
+                        settingsReady = true
+                        markReady()
+                    }
+                    is CloudStreamResult.Error -> {
+                        cloudError.value = result.message
+                        isCloudSyncing.value = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopCloudListeners() {
+        listenerJobs.forEach { it.cancel() }
+        listenerJobs.clear()
+    }
+
+    override fun onCleared() {
+        stopCloudListeners()
+        super.onCleared()
+    }
+
+    private fun buildUiState(
+        data: DataSnapshot,
+        meta: MetaSnapshot,
+        sync: SyncSnapshot,
+    ): MoneyTrackUiState {
+        val transactions = data.transactions
+        val remote = data.remoteSettings
+        val mergedSettings = data.localPrefs.copy(
+            userName = remote?.userName?.takeIf { it.isNotBlank() }
+                ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: data.localPrefs.userName,
+            userEmail = authEmailValue.ifBlank {
+                remote?.userEmail?.takeIf { it.isNotBlank() } ?: data.localPrefs.userEmail
+            },
+            monthlyBudget = remote?.monthlyBudget ?: data.localPrefs.monthlyBudget,
+            themeMode = remote?.resolvedThemeMode() ?: data.localPrefs.themeMode,
+            paymentPreference = remote?.resolvedPaymentPreference() ?: data.localPrefs.paymentPreference,
+        )
 
         val nowCal = Calendar.getInstance()
         val nowYear = nowCal.get(Calendar.YEAR)
@@ -144,7 +332,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                     if (Formatters.isInMonth(tx.timestamp, nowYear, nowMonth)) {
                         currentMonthIncome += tx.amount
                     }
-                    if (Formatters.isInMonth(tx.timestamp, year, month)) {
+                    if (Formatters.isInMonth(tx.timestamp, meta.year, meta.month)) {
                         chartMonthIncome += tx.amount
                     }
                 }
@@ -153,7 +341,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                     if (Formatters.isInMonth(tx.timestamp, nowYear, nowMonth)) {
                         currentMonthExpense += tx.amount
                     }
-                    if (Formatters.isInMonth(tx.timestamp, year, month)) {
+                    if (Formatters.isInMonth(tx.timestamp, meta.year, meta.month)) {
                         chartMonthExpense += tx.amount
                     }
                 }
@@ -162,13 +350,17 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
 
         val balanceSummary = BalanceCalculator.computeBalances(
             transactions = transactions,
-            savingsAccounts = base.savings,
+            savingsAccounts = data.savings,
         )
-        val totalUnpaid = base.bills.filter { !it.isPaid }.sumOf { it.amount }
+        val totalUnpaid = data.bills.filter { !it.isPaid && it.kind != BillKind.PIUTANG }.sumOf { it.amount }
 
-        MoneyTrackUiState(
-            isSettingsLoaded = loaded,
-            isPinUnlocked = unlocked || !settings.pinEnabled || !settings.hasPinConfigured,
+        return MoneyTrackUiState(
+            isSettingsLoaded = meta.loaded,
+            isPinUnlocked = meta.unlocked || !mergedSettings.pinEnabled || !mergedSettings.hasPinConfigured,
+            isCloudSyncing = sync.syncing,
+            isCloudSynced = sync.synced,
+            cloudError = sync.error,
+            authEmail = authEmailValue.ifBlank { mergedSettings.userEmail },
             allTransactions = transactions,
             recentTransactions = transactions.take(8),
             totalBalance = balanceSummary.totalBalance,
@@ -178,29 +370,21 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             totalExpenseAllTime = totalExpense,
             currentMonthIncome = currentMonthIncome,
             currentMonthExpense = currentMonthExpense,
-            selectedYear = year,
-            selectedMonth = month,
+            selectedYear = meta.year,
+            selectedMonth = meta.month,
             chartIncomeTotal = chartMonthIncome,
             chartExpenseTotal = chartMonthExpense,
-            savingsAccounts = base.savings,
+            savingsAccounts = data.savings,
             totalSavingsBalance = balanceSummary.totalSavings,
-            billItems = base.bills,
+            billItems = data.bills,
             totalUnpaidBills = totalUnpaid,
-            settings = settings,
-            updateCheckState = updateState,
+            settings = mergedSettings,
+            updateCheckState = meta.updateState,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = MoneyTrackUiState(),
-    )
+    }
 
-    init {
-        viewModelScope.launch {
-            val initialSettings = preferencesRepository.settingsFlow.first()
-            isPinUnlocked.value = !initialSettings.pinEnabled || !initialSettings.hasPinConfigured
-            isSettingsLoaded.value = true
-        }
+    fun dismissCloudError() {
+        cloudError.value = null
     }
 
     fun verifyPin(rawPin: String): Boolean {
@@ -253,27 +437,25 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                 isAutoCategorized = isAutoCategorized,
                 savingsAccountId = savingsAccountId,
             )
-            if (existingId != null && existingId > 0L) {
-                transactionRepository.updateTransaction(entity)
-            } else {
-                transactionRepository.insertTransaction(entity)
-            }
+            syncRepository.saveTransaction(entity)
+                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan transaksi." }
         }
     }
 
     fun deleteTransaction(transaction: TransactionEntity) {
         viewModelScope.launch {
-            transactionRepository.deleteTransaction(transaction)
+            syncRepository.deleteTransaction(transaction)
+                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus transaksi." }
         }
     }
 
     fun clearAllTransactions() {
         viewModelScope.launch {
-            transactionRepository.clearAllTransactions()
+            syncRepository.clearAllTransactions()
+                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus semua transaksi." }
         }
     }
 
-    // Simpanan (Rekening, Kartu Emoney, Dompet Digital)
     fun saveSavingsAccount(
         existingId: Long? = null,
         name: String,
@@ -284,7 +466,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            reportRepository.saveAccount(
+            syncRepository.saveSavingsAccount(
                 SavingsAccountEntity(
                     id = existingId ?: 0L,
                     name = name.trim(),
@@ -294,13 +476,14 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                     note = note.trim(),
                     updatedAt = System.currentTimeMillis(),
                 ),
-            )
+            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan rekening." }
         }
     }
 
     fun deleteSavingsAccount(account: SavingsAccountEntity) {
         viewModelScope.launch {
-            reportRepository.deleteAccount(account)
+            syncRepository.deleteSavingsAccount(account)
+                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus rekening." }
         }
     }
 
@@ -312,20 +495,17 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (amount <= 0L || from.id == to.id) return
         viewModelScope.launch {
-            transactionRepository.transferBetweenAccounts(
-                fromAccountId = from.id,
-                fromAccountName = from.name,
+            syncRepository.transferBetweenAccounts(
+                from = from,
                 fromIsCash = from.category == SavingsCategory.TUNAI,
-                toAccountId = to.id,
-                toAccountName = to.name,
+                to = to,
                 toIsCash = to.category == SavingsCategory.TUNAI,
                 amount = amount,
                 note = note,
-            )
+            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal melakukan transfer." }
         }
     }
 
-    // Tagihan (Hutang, Tagihan Bulanan, Langganan Bulanan)
     fun saveBillItem(
         existingId: Long? = null,
         title: String,
@@ -339,7 +519,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (title.isBlank() || amount <= 0L) return
         viewModelScope.launch {
-            reportRepository.saveBill(
+            syncRepository.saveBillItem(
                 BillItemEntity(
                     id = existingId ?: 0L,
                     title = title.trim(),
@@ -352,24 +532,25 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                     note = note.trim(),
                     updatedAt = System.currentTimeMillis(),
                 ),
-            )
+            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan tagihan." }
         }
     }
 
     fun toggleBillPaid(bill: BillItemEntity) {
         viewModelScope.launch {
-            reportRepository.saveBill(
+            syncRepository.saveBillItem(
                 bill.copy(
                     isPaid = !bill.isPaid,
                     updatedAt = System.currentTimeMillis(),
                 ),
-            )
+            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal memperbarui status tagihan." }
         }
     }
 
     fun deleteBillItem(bill: BillItemEntity) {
         viewModelScope.launch {
-            reportRepository.deleteBill(bill)
+            syncRepository.deleteBillItem(bill)
+                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus tagihan." }
         }
     }
 
@@ -391,19 +572,34 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateProfile(name: String, email: String) {
-        viewModelScope.launch { preferencesRepository.updateProfile(name, email) }
+        viewModelScope.launch {
+            preferencesRepository.updateProfile(name, email)
+            syncRepository.updateUserSettings(
+                userName = name,
+                userEmail = authEmailValue.ifBlank { email },
+            )
+        }
     }
 
     fun updateMonthlyBudget(budget: Long) {
-        viewModelScope.launch { preferencesRepository.updateMonthlyBudget(budget) }
+        viewModelScope.launch {
+            preferencesRepository.updateMonthlyBudget(budget)
+            syncRepository.updateUserSettings(monthlyBudget = budget)
+        }
     }
 
     fun updateThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { preferencesRepository.updateThemeMode(mode) }
+        viewModelScope.launch {
+            preferencesRepository.updateThemeMode(mode)
+            syncRepository.updateUserSettings(themeMode = mode)
+        }
     }
 
     fun updatePaymentPreference(pref: PaymentPreference) {
-        viewModelScope.launch { preferencesRepository.updatePaymentPreference(pref) }
+        viewModelScope.launch {
+            preferencesRepository.updatePaymentPreference(pref)
+            syncRepository.updateUserSettings(paymentPreference = pref)
+        }
     }
 
     fun checkForUpdates() {
@@ -436,12 +632,25 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private data class BaseSnapshot(
+    private data class DataSnapshot(
         val transactions: List<TransactionEntity>,
         val savings: List<SavingsAccountEntity>,
         val bills: List<BillItemEntity>,
-        val settings: UserSettings,
+        val remoteSettings: FirestoreUserSettings?,
+        val localPrefs: UserSettings,
+    )
+
+    private data class MetaSnapshot(
         val year: Int,
         val month: Int,
+        val updateState: UpdateCheckState,
+        val loaded: Boolean,
+        val unlocked: Boolean,
+    )
+
+    private data class SyncSnapshot(
+        val syncing: Boolean,
+        val synced: Boolean,
+        val error: String?,
     )
 }

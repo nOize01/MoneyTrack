@@ -113,6 +113,7 @@ private enum class ReportTopTab(
 ) {
     SIMPANAN("Simpanan", Icons.Rounded.CreditCard),
     TAGIHAN("Tagihan", Icons.AutoMirrored.Rounded.ReceiptLong),
+    PIUTANG("Piutang", Icons.Rounded.AccountBalanceWallet),
 }
 
 @Composable
@@ -134,6 +135,17 @@ fun ReportScreen(
     var editingSavings by remember { mutableStateOf<SavingsAccountEntity?>(null) }
     var showBillDialog by remember { mutableStateOf(false) }
     var editingBill by remember { mutableStateOf<BillItemEntity?>(null) }
+    var billDialogPiutangMode by remember { mutableStateOf(false) }
+
+    val tagihanItems = remember(state.billItems) {
+        state.billItems.filter { it.kind != BillKind.PIUTANG }
+    }
+    val piutangItems = remember(state.billItems) {
+        state.billItems.filter { it.kind == BillKind.PIUTANG }
+    }
+    val totalUnpaidPiutang = remember(piutangItems) {
+        piutangItems.filter { !it.isPaid }.sumOf { it.amount }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -158,16 +170,18 @@ fun ReportScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ReportTopTab.entries.forEach { tab ->
                             val selected = activeTab == tab
-                            val count = if (tab == ReportTopTab.SIMPANAN) {
-                                state.savingsAccounts.size
-                            } else {
-                                state.billItems.size
+                            val count = when (tab) {
+                                ReportTopTab.SIMPANAN -> state.savingsAccounts.size
+                                ReportTopTab.TAGIHAN -> tagihanItems.size
+                                ReportTopTab.PIUTANG -> piutangItems.size
                             }
                             val bg by animateColorAsState(
                                 targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
@@ -199,19 +213,23 @@ fun ReportScreen(
                                     .testTag("report_tab_${tab.name.lowercase()}"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
                                         imageVector = tab.icon,
                                         contentDescription = tab.label,
-                                        tint = if (selected) MoneyTrackBlue else fg,
-                                        modifier = Modifier.size(18.dp),
+                                        tint = when {
+                                            selected && tab == ReportTopTab.PIUTANG -> IncomeEmerald
+                                            selected -> MoneyTrackBlue
+                                            else -> fg
+                                        },
+                                        modifier = Modifier.size(16.dp),
                                     )
                                     Text(
                                         text = tab.label,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = fg,
                                         maxLines = 1,
@@ -225,7 +243,7 @@ fun ReportScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = badgeFg,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
@@ -263,15 +281,33 @@ fun ReportScreen(
                         onTransferBetweenAccounts = onTransferBetweenAccounts,
                     )
                     ReportTopTab.TAGIHAN -> TagihanTabContent(
-                        bills = state.billItems,
+                        bills = tagihanItems,
                         totalUnpaid = state.totalUnpaidBills,
                         onAddClick = {
                             editingBill = null
+                            billDialogPiutangMode = false
                             showBillDialog = true
                         },
                         onTogglePaid = onToggleBillPaid,
                         onEditClick = { bill ->
                             editingBill = bill
+                            billDialogPiutangMode = false
+                            showBillDialog = true
+                        },
+                        onDeleteClick = onDeleteBillItem,
+                    )
+                    ReportTopTab.PIUTANG -> PiutangTabContent(
+                        piutangList = piutangItems,
+                        totalOutstanding = totalUnpaidPiutang,
+                        onAddClick = {
+                            editingBill = null
+                            billDialogPiutangMode = true
+                            showBillDialog = true
+                        },
+                        onToggleReturned = onToggleBillPaid,
+                        onEditClick = { item ->
+                            editingBill = item
+                            billDialogPiutangMode = true
                             showBillDialog = true
                         },
                         onDeleteClick = onDeleteBillItem,
@@ -292,6 +328,7 @@ fun ReportScreen(
     if (showBillDialog) {
         BillItemDialog(
             editingBill = editingBill,
+            piutangMode = billDialogPiutangMode,
             onDismiss = { showBillDialog = false },
             onSave = onSaveBillItem,
         )
@@ -1175,7 +1212,7 @@ private fun TagihanTabContent(
                             selectedLabelColor = MoneyTrackBlue,
                         ),
                     )
-                    BillKind.entries.forEach { kind ->
+                    BillKind.entries.filter { it != BillKind.PIUTANG }.forEach { kind ->
                         val selected = selectedKind == kind
                         val count = bills.count { it.kind == kind }
                         FilterChip(
@@ -1489,7 +1526,12 @@ private fun ColorfulBillCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (bill.isPaid) "Sudah Lunas" else "Tandai Lunas",
+                            text = when {
+                                bill.kind == BillKind.PIUTANG && bill.isPaid -> "Sudah Kembali"
+                                bill.kind == BillKind.PIUTANG -> "Tandai Kembali"
+                                bill.isPaid -> "Sudah Lunas"
+                                else -> "Tandai Lunas"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                         )
@@ -1518,3 +1560,203 @@ private fun ColorfulBillCard(
         }
     }
 }
+
+@Composable
+private fun PiutangTabContent(
+    piutangList: List<BillItemEntity>,
+    totalOutstanding: Long,
+    onAddClick: () -> Unit,
+    onToggleReturned: (BillItemEntity) -> Unit,
+    onEditClick: (BillItemEntity) -> Unit,
+    onDeleteClick: (BillItemEntity) -> Unit,
+) {
+    var stackedView by remember { mutableStateOf(true) }
+    var showReturnedFilter by remember { mutableStateOf<Boolean?>(null) }
+    var expandedId by remember(piutangList) {
+        mutableStateOf(piutangList.lastOrNull()?.id)
+    }
+
+    val filteredList = remember(piutangList, showReturnedFilter) {
+        when (showReturnedFilter) {
+            null -> piutangList
+            false -> piutangList.filter { !it.isPaid }
+            true -> piutangList.filter { it.isPaid }
+        }
+    }
+
+    val outstandingCount = piutangList.count { !it.isPaid }
+    val returnedCount = piutangList.count { it.isPaid }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Total Piutang Belum Kembali",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = Formatters.formatRupiah(totalOutstanding),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = IncomeEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularActionIcon(
+                        icon = if (stackedView) Icons.Rounded.Layers else Icons.Rounded.ViewAgenda,
+                        contentDescription = if (stackedView) "Mode Kartu Bertumpuk" else "Mode Daftar",
+                        active = stackedView,
+                        onClick = { stackedView = !stackedView },
+                        modifier = Modifier.testTag("piutang_toggle_view"),
+                    )
+                    CircularActionIcon(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "Tambah Piutang",
+                        active = false,
+                        onClick = onAddClick,
+                        modifier = Modifier.testTag("piutang_add_button"),
+                    )
+                }
+            }
+        }
+
+        if (piutangList.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = showReturnedFilter == null,
+                        onClick = { showReturnedFilter = null },
+                        label = { Text("Semua (${piutangList.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = IncomeEmerald.copy(alpha = 0.16f),
+                            selectedLabelColor = IncomeEmerald,
+                        ),
+                    )
+                    FilterChip(
+                        selected = showReturnedFilter == false,
+                        onClick = { showReturnedFilter = if (showReturnedFilter == false) null else false },
+                        label = { Text("Belum Kembali ($outstandingCount)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = IncomeEmerald.copy(alpha = 0.16f),
+                            selectedLabelColor = IncomeEmerald,
+                        ),
+                    )
+                    FilterChip(
+                        selected = showReturnedFilter == true,
+                        onClick = { showReturnedFilter = if (showReturnedFilter == true) null else true },
+                        label = { Text("Sudah Kembali ($returnedCount)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = IncomeEmerald.copy(alpha = 0.16f),
+                            selectedLabelColor = IncomeEmerald,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (filteredList.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(CircleShape)
+                                .background(IncomeEmerald.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = IncomeEmerald,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                        Text(
+                            text = if (piutangList.isEmpty()) "Belum Ada Catatan Piutang" else "Tidak Ada Data di Filter Ini",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Catat uangmu yang dipinjam teman, keluarga, atau pihak lain agar mudah dipantau hingga kembali.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(
+                            onClick = onAddClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = IncomeEmerald,
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tambah Piutang")
+                        }
+                    }
+                }
+            }
+        } else if (stackedView) {
+            item {
+                StackedBillsDeck(
+                    bills = filteredList,
+                    expandedBillId = expandedId,
+                    onCardTap = { id ->
+                        expandedId = if (expandedId == id) null else id
+                    },
+                    onTogglePaid = onToggleReturned,
+                    onEditClick = onEditClick,
+                    onDeleteClick = onDeleteClick,
+                )
+            }
+        } else {
+            items(filteredList, key = { it.id }) { item ->
+                ColorfulBillCard(
+                    bill = item,
+                    isExpanded = true,
+                    onClick = { },
+                    onTogglePaid = { onToggleReturned(item) },
+                    onEditClick = { onEditClick(item) },
+                    onDeleteClick = { onDeleteClick(item) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(20.dp)) }
+    }
+}
+

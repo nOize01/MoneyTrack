@@ -227,6 +227,8 @@ fun SavingsAccountDialog(
 @Composable
 fun BillItemDialog(
     editingBill: BillItemEntity?,
+    defaultKind: BillKind = BillKind.TAGIHAN_BULANAN,
+    piutangMode: Boolean = editingBill?.kind == BillKind.PIUTANG,
     onDismiss: () -> Unit,
     onSave: (
         existingId: Long?,
@@ -240,8 +242,14 @@ fun BillItemDialog(
         note: String,
     ) -> Unit,
 ) {
+    val isPiutangFlow = piutangMode || editingBill?.kind == BillKind.PIUTANG
     var title by remember(editingBill) { mutableStateOf(editingBill?.title ?: "") }
-    var kind by remember(editingBill) { mutableStateOf(editingBill?.kind ?: BillKind.TAGIHAN_BULANAN) }
+    var kind by remember(editingBill, defaultKind, isPiutangFlow) {
+        mutableStateOf(
+            if (isPiutangFlow) BillKind.PIUTANG
+            else (editingBill?.kind?.takeIf { it != BillKind.PIUTANG } ?: defaultKind.takeIf { it != BillKind.PIUTANG } ?: BillKind.TAGIHAN_BULANAN),
+        )
+    }
     var amountText by remember(editingBill) { mutableStateOf(editingBill?.amount?.toString() ?: "") }
     var dueDayText by remember(editingBill) {
         mutableStateOf((editingBill?.dueDayOfMonth ?: 25).toString())
@@ -256,7 +264,14 @@ fun BillItemDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (editingBill != null) "Edit Tagihan / Hutang" else "Tambah Tagihan / Hutang")
+            Text(
+                when {
+                    isPiutangFlow && editingBill != null -> "Edit Piutang"
+                    isPiutangFlow -> "Tambah Piutang"
+                    editingBill != null -> "Edit Tagihan / Hutang"
+                    else -> "Tambah Tagihan / Hutang"
+                },
+            )
         },
         text = {
             Column(
@@ -265,33 +280,35 @@ fun BillItemDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "Kategori",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    BillKind.entries.forEach { item ->
-                        val selected = kind == item
-                        FilterChip(
-                            selected = selected,
-                            onClick = { kind = item },
-                            label = { Text(item.label) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = item.accentColor.copy(alpha = 0.16f),
-                                selectedLeadingIconColor = item.accentColor,
-                            ),
-                        )
+                if (!isPiutangFlow) {
+                    Text(
+                        text = "Kategori",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        BillKind.entries.filter { it != BillKind.PIUTANG }.forEach { item ->
+                            val selected = kind == item
+                            FilterChip(
+                                selected = selected,
+                                onClick = { kind = item },
+                                label = { Text(item.label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = item.accentColor.copy(alpha = 0.16f),
+                                    selectedLeadingIconColor = item.accentColor,
+                                ),
+                            )
+                        }
                     }
                 }
 
@@ -301,13 +318,16 @@ fun BillItemDialog(
                         title = it
                         errorMsg = null
                     },
-                    label = { Text("Nama Tagihan / Hutang") },
+                    label = {
+                        Text(if (isPiutangFlow) "Keterangan Piutang" else "Nama Tagihan / Hutang")
+                    },
                     placeholder = {
                         Text(
                             when (kind) {
                                 BillKind.HUTANG -> "Contoh: Cicilan Laptop, Pinjaman"
                                 BillKind.TAGIHAN_BULANAN -> "Contoh: Listrik PLN, Air PDAM, Kos"
                                 BillKind.LANGGANAN -> "Contoh: Netflix, Spotify, WiFi"
+                                BillKind.PIUTANG -> "Contoh: Pinjaman Teman, Talangan Proyek"
                             },
                         )
                     },
@@ -342,18 +362,29 @@ fun BillItemDialog(
                     value = counterparty,
                     onValueChange = { counterparty = it },
                     label = {
-                        Text(if (kind == BillKind.HUTANG) "Pemberi Pinjaman / Pihak" else "Penyedia Layanan")
+                        Text(
+                            when (kind) {
+                                BillKind.HUTANG -> "Pemberi Pinjaman / Pihak"
+                                BillKind.PIUTANG -> "Nama Peminjam / Pihak"
+                                else -> "Penyedia Layanan"
+                            },
+                        )
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (kind == BillKind.HUTANG) {
+                if (kind == BillKind.HUTANG || kind == BillKind.PIUTANG) {
                     OutlinedTextField(
                         value = dueDateText,
                         onValueChange = { dueDateText = it },
-                        label = { Text("Tanggal Jatuh Tempo (Opsional)") },
+                        label = {
+                            Text(
+                                if (kind == BillKind.PIUTANG) "Tanggal Janji Kembali (Opsional)"
+                                else "Tanggal Jatuh Tempo (Opsional)",
+                            )
+                        },
                         placeholder = { Text("Contoh: 30 Des 2026") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -395,7 +426,11 @@ fun BillItemDialog(
             TextButton(
                 onClick = {
                     when {
-                        title.isBlank() -> errorMsg = "Nama tagihan atau hutang wajib diisi."
+                        title.isBlank() -> errorMsg = if (isPiutangFlow) {
+                            "Keterangan piutang wajib diisi."
+                        } else {
+                            "Nama tagihan atau hutang wajib diisi."
+                        }
                         parsedAmount <= 0L -> errorMsg = "Nominal harus lebih dari 0."
                         else -> {
                             onSave(

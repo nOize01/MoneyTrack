@@ -113,4 +113,55 @@ object Formatters {
             else -> 1
         }
     }
+
+    /**
+     * Converts Material 3 DateRangePicker UTC midnight epoch millis to local timezone
+     * start-of-day (00:00:00.000) or end-of-day (23:59:59.999) without shifting calendar day.
+     */
+    fun utcPickerMillisToLocalDayStart(utcMillis: Long): Long {
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = utcMillis
+        }
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun utcPickerMillisToLocalDayEnd(utcMillis: Long): Long {
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = utcMillis
+        }
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    fun isInDateRange(timestamp: Long, startLocalMillis: Long, endLocalMillis: Long): Boolean {
+        return timestamp in startLocalMillis..endLocalMillis
+    }
+
+    fun formatDateRangeSubtitle(startLocalMillis: Long, endLocalMillis: Long): String {
+        return if (isSameDay(startLocalMillis, endLocalMillis)) {
+            fullDateFormat.format(Date(startLocalMillis))
+        } else {
+            "${shortDateFormat.format(Date(startLocalMillis))} – ${fullDateFormat.format(Date(endLocalMillis))}"
+        }
+    }
+
+    fun inclusiveDaysBetween(startLocalMillis: Long, endLocalMillis: Long): Int {
+        val diff = (endLocalMillis - startLocalMillis).coerceAtLeast(0L)
+        return ((diff / 86_400_000L).toInt() + 1).coerceAtLeast(1)
+    }
 }

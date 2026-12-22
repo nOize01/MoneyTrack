@@ -1,0 +1,163 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTs(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.userEmail is string && data.userEmail.size() >= 1 && data.userEmail.size() <= 120 &&
+             data.monthlyBudget is int && data.monthlyBudget >= 0 && data.monthlyBudget <= 999999999999 &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.paymentPreference in ['AUTO', 'CASH', 'TRANSFER'] &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidTransactionRecord(data) {
+      return data.localId is int && data.localId > 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amount is int && data.amount > 0 && data.amount <= 999999999999 &&
+             data.type in ['EXPENSE', 'INCOME'] &&
+             data.category in [
+               'MAKANAN', 'TRANSPORTASI', 'BELANJA', 'TAGIHAN', 'HIBURAN', 'KESEHATAN', 'PENDIDIKAN', 'LAINNYA_KELUAR',
+               'GAJI', 'BONUS', 'USAHA', 'INVESTASI', 'LAINNYA_MASUK'
+             ] &&
+             data.paymentMethod in ['CASH', 'TRANSFER'] &&
+             data.timestamp is int && data.timestamp > 0 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.autoCategorized is bool &&
+             (!('savingsAccountId' in data) || (data.savingsAccountId is int && data.savingsAccountId > 0)) &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidSavingsAccountRecord(data) {
+      return data.localId is int && data.localId > 0 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category in ['REKENING', 'EMONEY', 'DOMPET_DIGITAL', 'TUNAI'] &&
+             data.accountNumber is string && data.accountNumber.size() <= 80 &&
+             data.balance is int && data.balance >= -999999999999 && data.balance <= 999999999999 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.updatedAtMillis is int && data.updatedAtMillis > 0 &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidBillRecord(data) {
+      return data.localId is int && data.localId > 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.kind in ['HUTANG', 'TAGIHAN_BULANAN', 'LANGGANAN', 'PIUTANG'] &&
+             data.amount is int && data.amount > 0 && data.amount <= 999999999999 &&
+             data.dueDayOfMonth is int && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 31 &&
+             data.dueDateText is string && data.dueDateText.size() <= 60 &&
+             data.counterparty is string && data.counterparty.size() <= 100 &&
+             data.paid is bool &&
+             data.note is string && data.note.size() <= 500 &&
+             data.updatedAtMillis is int && data.updatedAtMillis > 0 &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /profile/settings {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'userName', 'userEmail', 'monthlyBudget', 'themeMode', 'paymentPreference', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'userName', 'userEmail', 'monthlyBudget', 'themeMode', 'paymentPreference', 'createdAt', 'updatedAt']) &&
+                         isValidUserProfile(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidUserProfile(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userEmail', 'monthlyBudget', 'themeMode', 'paymentPreference', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(transactionId) &&
+                         incoming().keys().hasAll(['localId', 'title', 'amount', 'type', 'category', 'paymentMethod', 'timestamp', 'note', 'autoCategorized', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['localId', 'title', 'amount', 'type', 'category', 'paymentMethod', 'timestamp', 'note', 'autoCategorized', 'savingsAccountId', 'createdAt', 'updatedAt']) &&
+                         isValidTransactionRecord(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(transactionId) &&
+                         isValidTransactionRecord(incoming()) &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'type', 'category', 'paymentMethod', 'timestamp', 'note', 'autoCategorized', 'savingsAccountId', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /savingsAccounts/{accountId} {
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         incoming().keys().hasAll(['localId', 'name', 'category', 'accountNumber', 'balance', 'note', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['localId', 'name', 'category', 'accountNumber', 'balance', 'note', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidSavingsAccountRecord(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(accountId) &&
+                         isValidSavingsAccountRecord(incoming()) &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'accountNumber', 'balance', 'note', 'updatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      match /billItems/{billId} {
+        allow get: if isOwner(userId) && isValidId(billId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(billId) &&
+                         incoming().keys().hasAll(['localId', 'title', 'kind', 'amount', 'dueDayOfMonth', 'dueDateText', 'counterparty', 'paid', 'note', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['localId', 'title', 'kind', 'amount', 'dueDayOfMonth', 'dueDateText', 'counterparty', 'paid', 'note', 'updatedAtMillis', 'createdAt', 'updatedAt']) &&
+                         isValidBillRecord(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(billId) &&
+                         isValidBillRecord(incoming()) &&
+                         incoming().localId == existing().localId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'kind', 'amount', 'dueDayOfMonth', 'dueDateText', 'counterparty', 'paid', 'note', 'updatedAtMillis', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(billId);
+      }
+    }
+  }
+}

@@ -1,0 +1,247 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile Settings",
+      "description": "Synced user preferences, display name, email, monthly budget, theme mode, and default payment preference scoped to the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this settings document (immutable)."
+        },
+        "userName": {
+          "type": "string",
+          "description": "Display name shown inside Alurna."
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email address associated with the signed-in account."
+        },
+        "monthlyBudget": {
+          "type": "integer",
+          "description": "Monthly spending budget target in IDR."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["SYSTEM", "LIGHT", "DARK"],
+          "description": "Selected visual theme mode."
+        },
+        "paymentPreference": {
+          "type": "string",
+          "enum": ["AUTO", "CASH", "TRANSFER"],
+          "description": "Default payment method preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create via FieldValue.serverTimestamp() (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "userName", "userEmail", "monthlyBudget", "themeMode", "paymentPreference", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "Transaction Record",
+      "description": "Income or expense transaction synchronized across devices for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "localId": {
+          "type": "integer",
+          "description": "Positive numeric identifier used by UI navigation and account linking."
+        },
+        "title": {
+          "type": "string",
+          "description": "Transaction title or merchant label."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Positive transaction amount in IDR."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["EXPENSE", "INCOME"],
+          "description": "Transaction direction."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "MAKANAN",
+            "TRANSPORTASI",
+            "BELANJA",
+            "TAGIHAN",
+            "HIBURAN",
+            "KESEHATAN",
+            "PENDIDIKAN",
+            "LAINNYA_KELUAR",
+            "GAJI",
+            "BONUS",
+            "USAHA",
+            "INVESTASI",
+            "LAINNYA_MASUK"
+          ],
+          "description": "Transaction category enum name."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["CASH", "TRANSFER"],
+          "description": "Payment channel."
+        },
+        "timestamp": {
+          "type": "integer",
+          "description": "Client transaction date/time in epoch milliseconds."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note text."
+        },
+        "autoCategorized": {
+          "type": "boolean",
+          "description": "Whether category was automatically inferred."
+        },
+        "savingsAccountId": {
+          "type": "integer",
+          "description": "Optional linked SavingsAccountRecord localId."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create via FieldValue.serverTimestamp() (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["localId", "title", "amount", "type", "category", "paymentMethod", "timestamp", "note", "autoCategorized", "createdAt", "updatedAt"]
+    },
+    "SavingsAccountRecord": {
+      "title": "Savings Account Record",
+      "description": "Bank account, e-money card, e-wallet, or cash wallet with synced balance.",
+      "type": "object",
+      "properties": {
+        "localId": {
+          "type": "integer",
+          "description": "Positive numeric identifier used by UI navigation and transaction links."
+        },
+        "name": {
+          "type": "string",
+          "description": "Account or wallet display name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["REKENING", "EMONEY", "DOMPET_DIGITAL", "TUNAI"],
+          "description": "Account type."
+        },
+        "accountNumber": {
+          "type": "string",
+          "description": "Account number or e-wallet phone identifier."
+        },
+        "balance": {
+          "type": "integer",
+          "description": "Current balance in IDR."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional account note."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Last modification epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create via FieldValue.serverTimestamp() (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["localId", "name", "category", "accountNumber", "balance", "note", "updatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "BillRecord": {
+      "title": "Bill Record",
+      "description": "Debt, monthly bill, or subscription tracker record.",
+      "type": "object",
+      "properties": {
+        "localId": {
+          "type": "integer",
+          "description": "Positive numeric identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Bill or subscription title."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["HUTANG", "TAGIHAN_BULANAN", "LANGGANAN", "PIUTANG"],
+          "description": "Bill classification."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Bill amount in IDR."
+        },
+        "dueDayOfMonth": {
+          "type": "integer",
+          "description": "Due day of month (1-31)."
+        },
+        "dueDateText": {
+          "type": "string",
+          "description": "Optional due date label."
+        },
+        "counterparty": {
+          "type": "string",
+          "description": "Optional lender/vendor name."
+        },
+        "paid": {
+          "type": "boolean",
+          "description": "Whether bill has been paid."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional bill note."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Last modification epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set on create via FieldValue.serverTimestamp() (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["localId", "title", "kind", "amount", "dueDayOfMonth", "dueDateText", "counterparty", "paid", "note", "updatedAtMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/settings": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Single profile and settings document for the authenticated user."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "User-owned income and expense transactions synced across devices."
+    },
+    "/users/{userId}/savingsAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SavingsAccountRecord" },
+      "description": "User-owned bank accounts, e-money cards, e-wallets, and cash wallets."
+    },
+    "/users/{userId}/billItems/{billId}": {
+      "schema": { "$ref": "#/entities/BillRecord" },
+      "description": "User-owned debts, monthly bills, and subscriptions."
+    }
+  }
+}
