@@ -166,7 +166,7 @@ fun HomeScreen(
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                     Text(
-                                        text = "Ketuk untuk mengunduh dari GitHub Releases",
+                                        text = "Ketuk untuk mengunduh dan memasang pembaruan",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                                     )

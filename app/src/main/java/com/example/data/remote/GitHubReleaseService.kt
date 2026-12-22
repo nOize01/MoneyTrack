@@ -70,6 +70,40 @@ sealed interface UpdateCheckState {
     data class Error(val message: String) : UpdateCheckState
 }
 
+sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+
+    data class Downloading(
+        val versionName: String,
+        val fileName: String,
+        val downloadUrl: String,
+        val releaseNotes: String,
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = -1L,
+        val progress: Float = 0f,
+    ) : UpdateDownloadState
+
+    data class NeedsPermission(
+        val versionName: String,
+        val fileName: String,
+        val apkPath: String,
+    ) : UpdateDownloadState
+
+    data class ReadyToInstall(
+        val versionName: String,
+        val fileName: String,
+        val apkPath: String,
+    ) : UpdateDownloadState
+
+    data class Failed(
+        val versionName: String,
+        val fileName: String,
+        val downloadUrl: String,
+        val releaseNotes: String,
+        val message: String,
+    ) : UpdateDownloadState
+}
+
 object VersionComparator {
     fun isNewerVersion(latestTag: String, currentVersion: String): Boolean {
         val latestParts = parseParts(latestTag)

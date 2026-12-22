@@ -95,6 +95,7 @@ fun ProfileScreen(
     onTogglePinEnabled: (Boolean) -> Unit,
     onSavePin: (String, Boolean) -> Unit,
     onCheckUpdatesNow: () -> Unit,
+    onDownloadUpdate: (UpdateCheckState.UpdateAvailable) -> Unit,
     onClearAllData: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -496,9 +497,15 @@ fun ProfileScreen(
                                         )
                                         Button(
                                             onClick = {
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
-                                                )
+                                                if (!update.apkName.isNullOrBlank() &&
+                                                    update.downloadUrl.endsWith(".apk", ignoreCase = true)
+                                                ) {
+                                                    onDownloadUpdate(update)
+                                                } else {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
+                                                    )
+                                                }
                                             },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MoneyTrackBlue,

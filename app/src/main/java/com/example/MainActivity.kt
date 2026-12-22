@@ -36,6 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -48,6 +51,7 @@ import androidx.navigation.navArgument
 import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.model.ThemeMode
+import com.example.data.remote.AppUpdateManager
 import com.example.ui.MoneyTrackViewModel
 import com.example.ui.auth.signOutUser
 import com.example.ui.components.MoneyTrackBottomBar
@@ -55,6 +59,7 @@ import com.example.ui.components.MoneyTrackNavigationRail
 import com.example.ui.components.MoneyTrackTab
 import com.example.ui.components.SavingsAccountDialog
 import com.example.ui.components.TransactionModalSheet
+import com.example.ui.components.UpdateDownloadDialog
 import com.example.ui.screens.AccountDetailScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChartScreen
@@ -74,6 +79,7 @@ private const val ROUTE_ACCOUNT_DETAIL = "account_detail/{accountId}"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppUpdateManager(this).cleanupAfterUpgrade()
         enableEdgeToEdge()
         setContent {
             var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -172,6 +178,33 @@ fun MoneyTrackApp(
 
     val isOnAccountDetail = currentRoute?.startsWith("account_detail/") == true
 
+    val pendingInstallFile by viewModel.pendingInstallFile.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(pendingInstallFile) {
+        val apkFile = pendingInstallFile ?: return@LaunchedEffect
+        viewModel.consumePendingInstallFile()
+        if (apkFile.exists()) {
+            try {
+                context.startActivity(viewModel.updateManager.createInstallIntent(apkFile))
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar(
+                    "Gagal membuka installer pembaruan: ${e.localizedMessage ?: "coba lagi"}",
+                )
+            }
+        }
+    }
+
     LaunchedEffect(uiState.cloudError) {
         val err = uiState.cloudError
         if (!err.isNullOrBlank()) {
@@ -254,7 +287,17 @@ fun MoneyTrackApp(
                             onAddClick = ::openAddSheet,
                             onSeeAllReports = { navigateToTab(MoneyTrackTab.REPORT) },
                             onTransactionClick = ::openEditSheet,
-                            onOpenProfileUpdates = { navigateToTab(MoneyTrackTab.PROFILE) },
+                            onOpenProfileUpdates = {
+                                val available = uiState.updateCheckState as? com.example.data.remote.UpdateCheckState.UpdateAvailable
+                                if (available != null &&
+                                    !available.apkName.isNullOrBlank() &&
+                                    available.downloadUrl.endsWith(".apk", ignoreCase = true)
+                                ) {
+                                    viewModel.startUpdateDownload(available)
+                                } else {
+                                    navigateToTab(MoneyTrackTab.PROFILE)
+                                }
+                            },
                         )
                     }
                     composable(MoneyTrackTab.CHART.route) {
@@ -372,7 +415,8 @@ fun MoneyTrackApp(
                                     snackbarHostState.showSnackbar("PIN berhasil disimpan")
                                 }
                             },
-                            onCheckUpdatesNow = viewModel::checkForUpdates,
+                            onCheckUpdatesNow = { viewModel.checkForUpdates(autoDownload = false) },
+                            onDownloadUpdate = viewModel::startUpdateDownload,
                             onClearAllData = {
                                 viewModel.clearAllTransactions()
                                 coroutineScope.launch {
@@ -443,4 +487,20 @@ fun MoneyTrackApp(
             },
         )
     }
+
+    UpdateDownloadDialog(
+        state = uiState.updateDownloadState,
+        onCancel = viewModel::cancelUpdateDownload,
+        onInstallNow = viewModel::retriggerInstall,
+        onOpenPermissionSettings = {
+            try {
+                context.startActivity(viewModel.updateManager.createUnknownSourcesIntent())
+            } catch (_: Exception) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Tidak dapat membuka pengaturan izin instalasi.")
+                }
+            }
+        },
+        onRetry = viewModel::retryUpdateDownload,
+    )
 }

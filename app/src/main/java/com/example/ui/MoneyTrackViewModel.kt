@@ -21,16 +21,19 @@ import com.example.data.model.TransactionType
 import com.example.data.preferences.PinHasher
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.preferences.UserSettings
+import com.example.data.remote.AppUpdateManager
 import com.example.data.remote.CloudStreamResult
 import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.FirestoreUserSettings
 import com.example.data.remote.GitHubUpdateClient
 import com.example.data.remote.UpdateCheckState
+import com.example.data.remote.UpdateDownloadState
 import com.example.data.remote.VersionComparator
 import com.example.domain.BalanceCalculator
 import com.example.util.Formatters
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Calendar
 
 data class DonutSlice(
@@ -76,6 +80,7 @@ data class MoneyTrackUiState(
     val totalUnpaidBills: Long = 0L,
     val settings: UserSettings = UserSettings(),
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val appVersionName: String = BuildConfig.VERSION_NAME,
     val appVersionCode: Int = BuildConfig.VERSION_CODE,
 )
@@ -104,6 +109,7 @@ class MoneyTrackViewModel(
 
     private val localDb = MoneyTrackDatabase.getInstance(appContext)
     private val preferencesRepository = UserPreferencesRepository(appContext)
+    val updateManager = AppUpdateManager(appContext)
 
     private val authUser = Firebase.auth.currentUser
     private val authEmailValue = authUser?.email.orEmpty()
@@ -121,6 +127,9 @@ class MoneyTrackViewModel(
         Calendar.getInstance().let { it.get(Calendar.YEAR) to it.get(Calendar.MONTH) },
     )
     private val updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    private val updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    private val _pendingInstallFile = MutableStateFlow<File?>(null)
+    val pendingInstallFile: StateFlow<File?> = _pendingInstallFile.asStateFlow()
     private val isSettingsLoaded = MutableStateFlow(false)
     private val isPinUnlocked = MutableStateFlow(false)
 
@@ -128,6 +137,9 @@ class MoneyTrackViewModel(
     val uiState: StateFlow<MoneyTrackUiState> = _uiState.asStateFlow()
 
     private val listenerJobs = mutableListOf<Job>()
+    private var updateDownloadJob: Job? = null
+    private var lastUpdateTarget: UpdateCheckState.UpdateAvailable? = null
+    private var hasAutoCheckedUpdate = false
 
     init {
         viewModelScope.launch {
@@ -164,10 +176,11 @@ class MoneyTrackViewModel(
             val metaFlow = combine(
                 selectedYearMonth,
                 updateCheckState,
+                updateDownloadState,
                 isSettingsLoaded,
                 isPinUnlocked,
-            ) { (year, month), updateState, loaded, unlocked ->
-                MetaSnapshot(year, month, updateState, loaded, unlocked)
+            ) { (year, month), updateState, downloadState, loaded, unlocked ->
+                MetaSnapshot(year, month, updateState, downloadState, loaded, unlocked)
             }
             val statusFlow = combine(
                 isCloudSyncing,
@@ -206,6 +219,11 @@ class MoneyTrackViewModel(
         }
 
         startCloudListeners()
+        updateManager.cleanupAfterUpgrade()
+        if (!hasAutoCheckedUpdate) {
+            hasAutoCheckedUpdate = true
+            checkForUpdates(autoDownload = true)
+        }
     }
 
     private fun startCloudListeners() {
@@ -292,6 +310,8 @@ class MoneyTrackViewModel(
 
     override fun onCleared() {
         stopCloudListeners()
+        updateDownloadJob?.cancel()
+        updateManager.cancelActiveDownload()
         super.onCleared()
     }
 
@@ -380,6 +400,7 @@ class MoneyTrackViewModel(
             totalUnpaidBills = totalUnpaid,
             settings = mergedSettings,
             updateCheckState = meta.updateState,
+            updateDownloadState = meta.downloadState,
         )
     }
 
@@ -602,7 +623,7 @@ class MoneyTrackViewModel(
         }
     }
 
-    fun checkForUpdates() {
+    fun checkForUpdates(autoDownload: Boolean = false) {
         viewModelScope.launch {
             updateCheckState.value = UpdateCheckState.Checking
             try {
@@ -612,7 +633,7 @@ class MoneyTrackViewModel(
                     val apkAsset = release.assets.firstOrNull {
                         it.name.endsWith(".apk", ignoreCase = true)
                     }
-                    updateCheckState.value = UpdateCheckState.UpdateAvailable(
+                    val update = UpdateCheckState.UpdateAvailable(
                         currentVersion = current,
                         latestVersion = release.tagName,
                         releaseNotes = release.body?.takeIf { it.isNotBlank() }
@@ -621,7 +642,12 @@ class MoneyTrackViewModel(
                         releasePageUrl = release.htmlUrl,
                         apkName = apkAsset?.name,
                     )
+                    updateCheckState.value = update
+                    if (autoDownload && apkAsset != null && updateDownloadState.value is UpdateDownloadState.Idle) {
+                        startUpdateDownload(update)
+                    }
                 } else {
+                    updateManager.cleanupAllUpdateFiles()
                     updateCheckState.value = UpdateCheckState.UpToDate(currentVersion = current)
                 }
             } catch (e: Exception) {
@@ -630,6 +656,147 @@ class MoneyTrackViewModel(
                 )
             }
         }
+    }
+
+    fun startUpdateDownload(update: UpdateCheckState.UpdateAvailable) {
+        if (update.apkName.isNullOrBlank() || !update.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+            return
+        }
+        if (updateDownloadState.value is UpdateDownloadState.Downloading) return
+
+        lastUpdateTarget = update
+        val fileName = update.apkName
+        updateDownloadJob?.cancel()
+        updateDownloadState.value = UpdateDownloadState.Downloading(
+            versionName = update.latestVersion,
+            fileName = fileName,
+            downloadUrl = update.downloadUrl,
+            releaseNotes = update.releaseNotes,
+        )
+
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val apkFile = updateManager.downloadApk(
+                    url = update.downloadUrl,
+                    versionName = update.latestVersion,
+                    fileName = fileName,
+                    onProgress = { downloaded, total ->
+                        val fraction = if (total > 0L) {
+                            (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        updateDownloadState.value = UpdateDownloadState.Downloading(
+                            versionName = update.latestVersion,
+                            fileName = fileName,
+                            downloadUrl = update.downloadUrl,
+                            releaseNotes = update.releaseNotes,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            progress = fraction,
+                        )
+                    },
+                )
+                if (updateManager.canInstallPackages()) {
+                    updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
+                        versionName = update.latestVersion,
+                        fileName = apkFile.name,
+                        apkPath = apkFile.absolutePath,
+                    )
+                    _pendingInstallFile.value = apkFile
+                } else {
+                    updateDownloadState.value = UpdateDownloadState.NeedsPermission(
+                        versionName = update.latestVersion,
+                        fileName = apkFile.name,
+                        apkPath = apkFile.absolutePath,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateDownloadState.value = UpdateDownloadState.Failed(
+                    versionName = update.latestVersion,
+                    fileName = fileName,
+                    downloadUrl = update.downloadUrl,
+                    releaseNotes = update.releaseNotes,
+                    message = e.localizedMessage ?: "Gagal mengunduh file pembaruan.",
+                )
+            }
+        }
+    }
+
+    fun retryUpdateDownload() {
+        lastUpdateTarget?.let { startUpdateDownload(it) }
+    }
+
+    fun cancelUpdateDownload() {
+        val currentState = updateDownloadState.value
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        updateManager.cancelActiveDownload()
+        if (currentState is UpdateDownloadState.Downloading) {
+            updateManager.cleanupAllUpdateFiles()
+        }
+        updateDownloadState.value = UpdateDownloadState.Idle
+    }
+
+    fun retriggerInstall() {
+        val state = updateDownloadState.value
+        val apkPath = when (state) {
+            is UpdateDownloadState.ReadyToInstall -> state.apkPath
+            is UpdateDownloadState.NeedsPermission -> state.apkPath
+            else -> updateManager.getPendingApkFile()?.absolutePath
+        } ?: return
+
+        val file = File(apkPath)
+        if (!file.exists()) {
+            lastUpdateTarget?.let { startUpdateDownload(it) }
+            return
+        }
+
+        if (updateManager.canInstallPackages()) {
+            val versionName = lastUpdateTarget?.latestVersion ?: when (state) {
+                is UpdateDownloadState.ReadyToInstall -> state.versionName
+                is UpdateDownloadState.NeedsPermission -> state.versionName
+                else -> ""
+            }
+            updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
+                versionName = versionName,
+                fileName = file.name,
+                apkPath = file.absolutePath,
+            )
+            _pendingInstallFile.value = file
+        } else {
+            val versionName = lastUpdateTarget?.latestVersion ?: when (state) {
+                is UpdateDownloadState.ReadyToInstall -> state.versionName
+                is UpdateDownloadState.NeedsPermission -> state.versionName
+                else -> ""
+            }
+            updateDownloadState.value = UpdateDownloadState.NeedsPermission(
+                versionName = versionName,
+                fileName = file.name,
+                apkPath = file.absolutePath,
+            )
+        }
+    }
+
+    fun onAppResumed() {
+        val state = updateDownloadState.value
+        if (state is UpdateDownloadState.NeedsPermission && updateManager.canInstallPackages()) {
+            val file = File(state.apkPath)
+            if (file.exists()) {
+                updateDownloadState.value = UpdateDownloadState.ReadyToInstall(
+                    versionName = state.versionName,
+                    fileName = state.fileName,
+                    apkPath = state.apkPath,
+                )
+                _pendingInstallFile.value = file
+            }
+        }
+    }
+
+    fun consumePendingInstallFile() {
+        _pendingInstallFile.value = null
     }
 
     private data class DataSnapshot(
@@ -644,6 +811,7 @@ class MoneyTrackViewModel(
         val year: Int,
         val month: Int,
         val updateState: UpdateCheckState,
+        val downloadState: UpdateDownloadState,
         val loaded: Boolean,
         val unlocked: Boolean,
     )
