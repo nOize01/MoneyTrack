@@ -40,17 +40,22 @@ jobs:
 
       - name: Verify Google Services configuration
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
+          elif [ ! -f app/google-services.json ] && [ -f google-services.json ]; then
+            cp google-services.json app/google-services.json
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::File app/google-services.json tidak ditemukan di repositori GitHub. Push file app/google-services.json dari AI Studio atau tambahkan GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::File app/google-services.json belum ada di repositori GitHub. Upload file app/google-services.json (dari AI Studio atau Firebase Console) ke folder app/ di branch main, atau isi GitHub Secret GOOGLE_SERVICES_JSON."
             exit 1
           fi
           if ! grep -q '"client_type"[[:space:]]*:[[:space:]]*3' app/google-services.json; then
-            echo "::error::File app/google-services.json di GitHub belum memuat Web OAuth client (client_type: 3) yang diperlukan untuk membuat R.string.default_web_client_id. Perbarui app/google-services.json dengan file terbaru dari AI Studio / Firebase Console."
+            echo "::error::File app/google-services.json di GitHub belum memuat Web OAuth client (client_type: 3) untuk R.string.default_web_client_id. Perbarui dengan file terbaru dari AI Studio / Firebase Console."
             exit 1
           fi
           echo "app/google-services.json valid (client_type 3 ditemukan)."
