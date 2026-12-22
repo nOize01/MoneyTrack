@@ -34,17 +34,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.model.ThemeMode
 import com.example.ui.MoneyTrackViewModel
 import com.example.ui.components.MoneyTrackBottomBar
 import com.example.ui.components.MoneyTrackNavigationRail
 import com.example.ui.components.MoneyTrackTab
+import com.example.ui.components.SavingsAccountDialog
 import com.example.ui.components.TransactionModalSheet
+import com.example.ui.screens.AccountDetailScreen
 import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PinLockScreen
@@ -53,6 +58,8 @@ import com.example.ui.screens.ReportScreen
 import com.example.ui.theme.MoneyTrackBlue
 import com.example.ui.theme.MoneyTrackTheme
 import kotlinx.coroutines.launch
+
+private const val ROUTE_ACCOUNT_DETAIL = "account_detail/{accountId}"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,6 +128,10 @@ fun MoneyTrackApp(
 
     var showTransactionSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var preselectedAccountId by remember { mutableStateOf<Long?>(null) }
+    var editingDetailAccount by remember { mutableStateOf<SavingsAccountEntity?>(null) }
+
+    val isOnAccountDetail = currentRoute?.startsWith("account_detail/") == true
 
     fun navigateToTab(tab: MoneyTrackTab) {
         navController.navigate(tab.route) {
@@ -132,13 +143,15 @@ fun MoneyTrackApp(
         }
     }
 
-    fun openAddSheet() {
+    fun openAddSheet(accountId: Long? = null) {
         editingTransaction = null
+        preselectedAccountId = accountId
         showTransactionSheet = true
     }
 
     fun openEditSheet(tx: TransactionEntity) {
         editingTransaction = tx
+        preselectedAccountId = null
         showTransactionSheet = true
     }
 
@@ -146,11 +159,11 @@ fun MoneyTrackApp(
         val useRail = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (useRail) {
+            if (useRail && !isOnAccountDetail) {
                 MoneyTrackNavigationRail(
                     currentRoute = currentRoute,
                     onSelectTab = ::navigateToTab,
-                    onAddClick = ::openAddSheet,
+                    onAddClick = { openAddSheet() },
                 )
             }
 
@@ -159,11 +172,11 @@ fun MoneyTrackApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!useRail) {
+                    if (!useRail && !isOnAccountDetail) {
                         MoneyTrackBottomBar(
                             currentRoute = currentRoute,
                             onSelectTab = ::navigateToTab,
-                            onAddClick = ::openAddSheet,
+                            onAddClick = { openAddSheet() },
                         )
                     }
                 },
@@ -202,6 +215,13 @@ fun MoneyTrackApp(
                             state = uiState,
                             onPreviousMonth = { viewModel.shiftChartMonth(-1) },
                             onNextMonth = { viewModel.shiftChartMonth(1) },
+                            onResetToCurrentMonth = viewModel::resetChartMonthToCurrent,
+                            onUpdateBudget = { budget ->
+                                viewModel.updateMonthlyBudget(budget)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Anggaran bulanan diperbarui")
+                                }
+                            },
                         )
                     }
                     composable(MoneyTrackTab.REPORT.route) {
@@ -219,6 +239,19 @@ fun MoneyTrackApp(
                                     snackbarHostState.showSnackbar("Simpanan dihapus")
                                 }
                             },
+                            onOpenAccountDetail = { accountId ->
+                                navController.navigate("account_detail/$accountId")
+                            },
+                            onRecordForAccount = { accountId ->
+                                openAddSheet(accountId)
+                            },
+                            onTransactionClick = ::openEditSheet,
+                            onTransferBetweenAccounts = { from, to, amount, note ->
+                                viewModel.transferBetweenAccounts(from, to, amount, note)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Transfer ke ${to.name} berhasil")
+                                }
+                            },
                             onSaveBillItem = { id, title, kind, amount, dueDay, dueDate, party, isPaid, note ->
                                 viewModel.saveBillItem(id, title, kind, amount, dueDay, dueDate, party, isPaid, note)
                                 coroutineScope.launch {
@@ -233,6 +266,49 @@ fun MoneyTrackApp(
                                 }
                             },
                         )
+                    }
+                    composable(
+                        route = ROUTE_ACCOUNT_DETAIL,
+                        arguments = listOf(navArgument("accountId") { type = NavType.LongType }),
+                    ) { entry ->
+                        val accountId = entry.arguments?.getLong("accountId") ?: -1L
+                        val account = uiState.savingsAccounts.firstOrNull { it.id == accountId }
+                        if (account != null) {
+                            AccountDetailScreen(
+                                account = account,
+                                allAccounts = uiState.savingsAccounts,
+                                allTransactions = uiState.allTransactions,
+                                userName = uiState.settings.userName,
+                                onBack = { navController.popBackStack() },
+                                onEditAccount = { acc -> editingDetailAccount = acc },
+                                onDeleteAccount = { acc ->
+                                    viewModel.deleteSavingsAccount(acc)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Simpanan dihapus")
+                                    }
+                                },
+                                onRecordTransaction = { accId -> openAddSheet(accId) },
+                                onTransactionClick = ::openEditSheet,
+                                onTransfer = { from, to, amount, note ->
+                                    viewModel.transferBetweenAccounts(from, to, amount, note)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Transfer ke ${to.name} berhasil")
+                                    }
+                                },
+                                onShowMessage = { msg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = MoneyTrackBlue)
+                            }
+                        }
                     }
                     composable(MoneyTrackTab.PROFILE.route) {
                         ProfileScreen(
@@ -266,9 +342,14 @@ fun MoneyTrackApp(
     if (showTransactionSheet) {
         TransactionModalSheet(
             editingTransaction = editingTransaction,
+            savingsAccounts = uiState.savingsAccounts,
             paymentPreference = uiState.settings.paymentPreference,
-            onDismiss = { showTransactionSheet = false },
-            onSave = { existingId, title, amount, type, category, paymentMethod, timestamp, note, isAuto ->
+            preselectedAccountId = preselectedAccountId,
+            onDismiss = {
+                showTransactionSheet = false
+                preselectedAccountId = null
+            },
+            onSave = { existingId, title, amount, type, category, paymentMethod, timestamp, note, isAuto, savingsAccountId ->
                 viewModel.addOrUpdateTransaction(
                     existingId = existingId,
                     title = title,
@@ -279,6 +360,7 @@ fun MoneyTrackApp(
                     timestamp = timestamp,
                     note = note,
                     isAutoCategorized = isAuto,
+                    savingsAccountId = savingsAccountId,
                 )
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar(
@@ -290,6 +372,19 @@ fun MoneyTrackApp(
                 viewModel.deleteTransaction(tx)
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Transaksi dihapus")
+                }
+            },
+        )
+    }
+
+    editingDetailAccount?.let { acc ->
+        SavingsAccountDialog(
+            editingAccount = acc,
+            onDismiss = { editingDetailAccount = null },
+            onSave = { id, name, category, accNum, balance, note ->
+                viewModel.saveSavingsAccount(id, name, category, accNum, balance, note)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Simpanan diperbarui")
                 }
             },
         )

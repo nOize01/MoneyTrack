@@ -64,4 +64,53 @@ object Formatters {
         val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
         return cal.get(Calendar.YEAR) == year && cal.get(Calendar.MONTH) == monthZeroBased
     }
+
+    fun formatMonthDateRange(year: Int, monthZeroBased: Int): String {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        val firstDay = shortDateFormat.format(cal.time)
+        val lastDayNum = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        cal.set(Calendar.DAY_OF_MONTH, lastDayNum)
+        val lastDay = shortDateFormat.format(cal.time)
+        return "$firstDay – $lastDay"
+    }
+
+    fun daysInMonth(year: Int, monthZeroBased: Int): Int {
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }.getActualMaximum(Calendar.DAY_OF_MONTH)
+    }
+
+    fun remainingDaysInMonth(year: Int, monthZeroBased: Int): Int {
+        val now = Calendar.getInstance()
+        val nowYear = now.get(Calendar.YEAR)
+        val nowMonth = now.get(Calendar.MONTH)
+        val totalDays = daysInMonth(year, monthZeroBased)
+        return when {
+            year == nowYear && monthZeroBased == nowMonth -> {
+                (totalDays - now.get(Calendar.DAY_OF_MONTH) + 1).coerceAtLeast(1)
+            }
+            year > nowYear || (year == nowYear && monthZeroBased > nowMonth) -> totalDays
+            else -> 1
+        }
+    }
+
+    fun elapsedDaysInMonth(year: Int, monthZeroBased: Int): Int {
+        val now = Calendar.getInstance()
+        val nowYear = now.get(Calendar.YEAR)
+        val nowMonth = now.get(Calendar.MONTH)
+        val totalDays = daysInMonth(year, monthZeroBased)
+        return when {
+            year == nowYear && monthZeroBased == nowMonth -> {
+                now.get(Calendar.DAY_OF_MONTH).coerceIn(1, totalDays)
+            }
+            year < nowYear || (year == nowYear && monthZeroBased < nowMonth) -> totalDays
+            else -> 1
+        }
+    }
 }

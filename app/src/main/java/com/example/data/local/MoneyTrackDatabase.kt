@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavingsAccountEntity::class,
         BillItemEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 @TypeConverters(TransactionConverters::class)
@@ -61,6 +61,14 @@ abstract class MoneyTrackDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `transactions` ADD COLUMN `savingsAccountId` INTEGER DEFAULT NULL",
+                )
+            }
+        }
+
         fun getInstance(context: Context): MoneyTrackDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -68,7 +76,7 @@ abstract class MoneyTrackDatabase : RoomDatabase() {
                     MoneyTrackDatabase::class.java,
                     "moneytrack_db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

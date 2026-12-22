@@ -13,6 +13,12 @@ interface SavingsAccountDao {
     @Query("SELECT * FROM savings_accounts ORDER BY category ASC, updatedAt DESC, id DESC")
     fun getAllAccounts(): Flow<List<SavingsAccountEntity>>
 
+    @Query("SELECT * FROM savings_accounts WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): SavingsAccountEntity?
+
+    @Query("UPDATE savings_accounts SET balance = balance + :delta, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun adjustBalance(id: Long, delta: Long, updatedAt: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(account: SavingsAccountEntity): Long
 

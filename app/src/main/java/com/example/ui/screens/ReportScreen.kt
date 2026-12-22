@@ -85,18 +85,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.SwapHoriz
 import com.example.data.local.BillItemEntity
 import com.example.data.local.SavingsAccountEntity
+import com.example.data.local.TransactionEntity
 import com.example.data.model.BillKind
 import com.example.data.model.SavingsCategory
+import com.example.domain.AccountHistoryCalculator
 import com.example.ui.MoneyTrackUiState
+import com.example.ui.components.AccountBalanceLineChart
 import com.example.ui.components.BillItemDialog
+import com.example.ui.components.ChartHeroAccent
 import com.example.ui.components.ReportCardStyles
 import com.example.ui.components.SavingsAccountDialog
+import com.example.ui.components.TransferBetweenAccountsDialog
 import com.example.ui.components.drawCardPattern
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.MoneyTrackBlue
+import com.example.ui.theme.MoneyTrackBlueNavy
 import com.example.util.Formatters
 
 private enum class ReportTopTab(
@@ -112,6 +120,10 @@ fun ReportScreen(
     state: MoneyTrackUiState,
     onSaveSavingsAccount: (Long?, String, SavingsCategory, String, Long, String) -> Unit,
     onDeleteSavingsAccount: (SavingsAccountEntity) -> Unit,
+    onOpenAccountDetail: (Long) -> Unit,
+    onRecordForAccount: (Long) -> Unit,
+    onTransactionClick: (TransactionEntity) -> Unit,
+    onTransferBetweenAccounts: (from: SavingsAccountEntity, to: SavingsAccountEntity, amount: Long, note: String) -> Unit,
     onSaveBillItem: (Long?, String, BillKind, Long, Int, String, String, Boolean, String) -> Unit,
     onToggleBillPaid: (BillItemEntity) -> Unit,
     onDeleteBillItem: (BillItemEntity) -> Unit,
@@ -234,6 +246,7 @@ fun ReportScreen(
                 when (tab) {
                     ReportTopTab.SIMPANAN -> SimpananTabContent(
                         accounts = state.savingsAccounts,
+                        allTransactions = state.allTransactions,
                         totalSavings = state.totalSavingsBalance,
                         onAddClick = {
                             editingSavings = null
@@ -244,6 +257,10 @@ fun ReportScreen(
                             showSavingsDialog = true
                         },
                         onDeleteClick = onDeleteSavingsAccount,
+                        onOpenAccountDetail = onOpenAccountDetail,
+                        onRecordForAccount = onRecordForAccount,
+                        onTransactionClick = onTransactionClick,
+                        onTransferBetweenAccounts = onTransferBetweenAccounts,
                     )
                     ReportTopTab.TAGIHAN -> TagihanTabContent(
                         bills = state.billItems,
@@ -314,14 +331,20 @@ private fun CircularActionIcon(
 @Composable
 private fun SimpananTabContent(
     accounts: List<SavingsAccountEntity>,
+    allTransactions: List<TransactionEntity>,
     totalSavings: Long,
     onAddClick: () -> Unit,
     onEditClick: (SavingsAccountEntity) -> Unit,
     onDeleteClick: (SavingsAccountEntity) -> Unit,
+    onOpenAccountDetail: (Long) -> Unit,
+    onRecordForAccount: (Long) -> Unit,
+    onTransactionClick: (TransactionEntity) -> Unit,
+    onTransferBetweenAccounts: (from: SavingsAccountEntity, to: SavingsAccountEntity, amount: Long, note: String) -> Unit,
 ) {
     var hideBalance by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<SavingsCategory?>(null) }
+    var transferFromAccount by remember { mutableStateOf<SavingsAccountEntity?>(null) }
     var expandedAccountId by remember(accounts) {
         mutableStateOf(accounts.lastOrNull()?.id)
     }
@@ -495,49 +518,72 @@ private fun SimpananTabContent(
                 }
             }
         } else {
-            // Tight, rich overlapping wallet card deck (left reference screenshot)
+            // Tight, rich overlapping wallet card deck with inline mini-graph on active card
+            val activeAccount = filteredAccounts.firstOrNull { it.id == expandedAccountId }
+                ?: filteredAccounts.lastOrNull()
+
             item {
                 StackedSavingsDeck(
                     accounts = filteredAccounts,
-                    expandedAccountId = expandedAccountId,
+                    allTransactions = allTransactions,
+                    expandedAccountId = activeAccount?.id,
                     hideBalance = hideBalance,
                     onCardTap = { id ->
-                        expandedAccountId = if (expandedAccountId == id) null else id
+                        if (activeAccount?.id == id) {
+                            onOpenAccountDetail(id)
+                        } else {
+                            expandedAccountId = id
+                        }
                     },
                     onEditClick = onEditClick,
                     onDeleteClick = onDeleteClick,
                 )
             }
 
-            item {
-                Text(
-                    text = "Ketuk kartu untuk melihat nomor rekening, chip, dan opsi edit/hapus",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                )
+            // Gambar 2: Inline Activity Panel for the currently selected/expanded card
+            if (activeAccount != null) {
+                item(key = "activity_${activeAccount.id}") {
+                    SelectedAccountActivityPanel(
+                        account = activeAccount,
+                        allTransactions = allTransactions,
+                        hideBalance = hideBalance,
+                        onSeeAllClick = { onOpenAccountDetail(activeAccount.id) },
+                        onRecordClick = { onRecordForAccount(activeAccount.id) },
+                        onTransferClick = { transferFromAccount = activeAccount },
+                        onEditClick = { onEditClick(activeAccount) },
+                        onAnalyticsClick = { onOpenAccountDetail(activeAccount.id) },
+                        onTransactionClick = onTransactionClick,
+                    )
+                }
             }
         }
 
         item { Spacer(modifier = Modifier.height(20.dp)) }
+    }
+
+    transferFromAccount?.let { from ->
+        TransferBetweenAccountsDialog(
+            fromAccount = from,
+            allAccounts = accounts,
+            onDismiss = { transferFromAccount = null },
+            onConfirmTransfer = onTransferBetweenAccounts,
+        )
     }
 }
 
 @Composable
 private fun StackedSavingsDeck(
     accounts: List<SavingsAccountEntity>,
+    allTransactions: List<TransactionEntity>,
     expandedAccountId: Long?,
     hideBalance: Boolean,
     onCardTap: (Long) -> Unit,
     onEditClick: (SavingsAccountEntity) -> Unit,
     onDeleteClick: (SavingsAccountEntity) -> Unit,
 ) {
-    val peekHeight = 64.dp
-    val cardHeight = 204.dp
-    val expandedExtraGap = 148.dp
+    val peekHeight = 58.dp
+    val cardHeight = 224.dp
+    val expandedExtraGap = 174.dp
 
     val targetOffsets = remember(accounts, expandedAccountId) {
         var currentY = 0.dp
@@ -571,10 +617,11 @@ private fun StackedSavingsDeck(
                 ),
                 label = "stack_offset_${account.id}",
             )
-            val isExpanded = account.id == expandedAccountId || index == accounts.lastIndex
+            val isExpanded = account.id == expandedAccountId
 
             StackedWalletCard(
                 account = account,
+                allTransactions = allTransactions,
                 hideBalance = hideBalance,
                 isExpanded = isExpanded,
                 onClick = { onCardTap(account.id) },
@@ -593,6 +640,7 @@ private fun StackedSavingsDeck(
 @Composable
 private fun StackedWalletCard(
     account: SavingsAccountEntity,
+    allTransactions: List<TransactionEntity>,
     hideBalance: Boolean,
     isExpanded: Boolean,
     onClick: () -> Unit,
@@ -602,6 +650,14 @@ private fun StackedWalletCard(
 ) {
     val style = remember(account.name, account.category) {
         ReportCardStyles.forSavingsAccount(account.name, account.category)
+    }
+    val series = remember(account, allTransactions, isExpanded) {
+        if (isExpanded) AccountHistoryCalculator.build30DaySeries(account, allTransactions)
+        else null
+    }
+    val lastDigits = remember(account.accountNumber) {
+        val digits = account.accountNumber.filter { it.isDigit() }
+        if (digits.length >= 4) "•••• ${digits.takeLast(4)}" else account.category.subtitle
     }
 
     Surface(
@@ -618,7 +674,6 @@ private fun StackedWalletCard(
                 .fillMaxSize()
                 .background(style.brush),
         ) {
-            // Geometric background pattern (diamond lattice / diagonal stripe / arcs)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCardPattern(style.patternType)
             }
@@ -675,97 +730,322 @@ private fun StackedWalletCard(
                     }
 
                     Text(
-                        text = if (hideBalance) "Rp ••••••" else Formatters.formatRupiah(account.balance),
+                        text = if (isExpanded) lastDigits
+                        else if (hideBalance) "Rp ••••••"
+                        else Formatters.formatRupiah(account.balance),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = if (!isExpanded && !hideBalance && account.balance < 0L) {
+                            Color(0xFFFFD6D9)
+                        } else Color.White,
                         maxLines = 1,
                     )
                 }
 
-                // Middle EMV Chip & Contactless Icon (visible when front/expanded)
+                // Expanded card shows Gambar 2 balance + 30-day inline mini sparkline graph
+                if (isExpanded && series != null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Saldo hari ini",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                )
+                                Text(
+                                    text = if (hideBalance) "Rp ••••••" else Formatters.formatRupiah(account.balance),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (!hideBalance && account.balance < 0L) Color(0xFFFFD6D9) else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = if (hideBalance) "•••"
+                                else "${if (series.delta30Days >= 0L) "▲" else "▼"} ${Formatters.formatCompactRupiah(kotlin.math.abs(series.delta30Days))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.92f),
+                            )
+                        }
+
+                        AccountBalanceLineChart(
+                            points = series.points,
+                            lineColor = Color.White,
+                            fillTopAlpha = 0.25f,
+                            strokeWidth = 2.dp,
+                            showEndDot = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp),
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (hideBalance) series.startLabel
+                                else "${Formatters.formatCompactRupiah(series.startBalance)} • ${series.startLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = if (hideBalance) "30 hari"
+                                else "+${Formatters.formatCompactRupiah(series.totalIncome30Days)} • -${Formatters.formatCompactRupiah(series.totalExpense30Days)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                            Text(
+                                text = "Hari ini",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.90f),
+                            )
+                        }
+                    }
+                } else {
+                    // Collapsed / background card details
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 24.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFFF6D97E), Color(0xFFD6A844)),
+                                    ),
+                                ),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Contactless,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                // Bottom Hint + Quick Edit/Delete icons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Gold/metallic EMV chip
-                    Box(
-                        modifier = Modifier
-                            .size(width = 40.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFF6D97E), Color(0xFFD6A844)),
-                                ),
-                            ),
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val c = Color(0xFF9C721D).copy(alpha = 0.55f)
-                            drawLine(c, androidx.compose.ui.geometry.Offset(size.width * 0.33f, 0f), androidx.compose.ui.geometry.Offset(size.width * 0.33f, size.height), 1.5f)
-                            drawLine(c, androidx.compose.ui.geometry.Offset(size.width * 0.66f, 0f), androidx.compose.ui.geometry.Offset(size.width * 0.66f, size.height), 1.5f)
-                            drawLine(c, androidx.compose.ui.geometry.Offset(0f, size.height * 0.5f), androidx.compose.ui.geometry.Offset(size.width, size.height * 0.5f), 1.5f)
-                        }
-                    }
-
-                    Icon(
-                        imageVector = Icons.Rounded.Contactless,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.8f),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-
-                // Bottom Details & Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Text(
+                        text = if (isExpanded) "Ketuk kartu lagi untuk grafik & rincian penuh"
+                        else account.accountNumber.ifBlank { account.category.subtitle },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = if (account.accountNumber.isNotBlank()) account.accountNumber
-                            else account.category.subtitle.uppercase(),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White.copy(alpha = 0.94f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Text(
-                            text = account.note.ifBlank { account.category.label.uppercase() },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                        IconButton(onClick = onEditClick) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit Simpanan",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        IconButton(onClick = onDeleteClick) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Hapus Simpanan",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp),
-                            )
+                    )
+                    if (!isExpanded) {
+                        Row {
+                            IconButton(onClick = onEditClick) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit Simpanan",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(onClick = onDeleteClick) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Hapus Simpanan",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SelectedAccountActivityPanel(
+    account: SavingsAccountEntity,
+    allTransactions: List<TransactionEntity>,
+    hideBalance: Boolean,
+    onSeeAllClick: () -> Unit,
+    onRecordClick: () -> Unit,
+    onTransferClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onAnalyticsClick: () -> Unit,
+    onTransactionClick: (TransactionEntity) -> Unit,
+) {
+    val recentForAccount = remember(account.id, allTransactions) {
+        allTransactions
+            .filter { it.savingsAccountId == account.id }
+            .sortedByDescending { it.timestamp }
+            .take(5)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("selected_account_activity_panel"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Header: Aktivitas BCA | Lihat semua
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Aktivitas ${account.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = onSeeAllClick,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.testTag("account_activity_see_all"),
+                ) {
+                    Text(
+                        text = "Lihat semua",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MoneyTrackBlue,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            // Gambar 2: 4 Circular Quick Action Buttons (Catat | Transfer | Edit | Analitik)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                ActivityQuickCircleButton(
+                    icon = Icons.Rounded.Add,
+                    label = "Catat",
+                    highlighted = true,
+                    onClick = onRecordClick,
+                    modifier = Modifier.testTag("account_quick_record"),
+                )
+                ActivityQuickCircleButton(
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "Transfer",
+                    highlighted = false,
+                    onClick = onTransferClick,
+                    modifier = Modifier.testTag("account_quick_transfer"),
+                )
+                ActivityQuickCircleButton(
+                    icon = Icons.Rounded.Edit,
+                    label = "Edit",
+                    highlighted = false,
+                    onClick = onEditClick,
+                    modifier = Modifier.testTag("account_quick_edit"),
+                )
+                ActivityQuickCircleButton(
+                    icon = Icons.Rounded.BarChart,
+                    label = "Analitik",
+                    highlighted = false,
+                    onClick = onAnalyticsClick,
+                    modifier = Modifier.testTag("account_quick_analytics"),
+                )
+            }
+
+            if (recentForAccount.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Belum ada transaksi tercatat pada ${account.name}. Ketuk \"Catat\" untuk mulai melacak saldo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    recentForAccount.forEach { tx ->
+                        AccountActivityRow(
+                            transaction = tx,
+                            showTime = false,
+                            hideAmount = hideBalance,
+                            onClick = { onTransactionClick(tx) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityQuickCircleButton(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = if (highlighted) ChartHeroAccent else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.size(52.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (highlighted) MoneyTrackBlueNavy else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

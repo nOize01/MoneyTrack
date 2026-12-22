@@ -23,6 +23,7 @@ import com.example.data.remote.UpdateCheckState
 import com.example.data.remote.VersionComparator
 import com.example.data.repository.ReportRepository
 import com.example.data.repository.TransactionRepository
+import com.example.domain.BalanceCalculator
 import com.example.util.Formatters
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,7 +80,11 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private val database = MoneyTrackDatabase.getInstance(application)
-    private val transactionRepository = TransactionRepository(database.transactionDao())
+    private val transactionRepository = TransactionRepository(
+        dao = database.transactionDao(),
+        savingsDao = database.savingsAccountDao(),
+        database = database,
+    )
     private val reportRepository = ReportRepository(
         database.savingsAccountDao(),
         database.billItemDao(),
@@ -127,10 +132,6 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
 
         var totalIncome = 0L
         var totalExpense = 0L
-        var cashIncome = 0L
-        var cashExpense = 0L
-        var transferIncome = 0L
-        var transferExpense = 0L
         var currentMonthIncome = 0L
         var currentMonthExpense = 0L
         var chartMonthIncome = 0L
@@ -140,8 +141,6 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             when (tx.type) {
                 TransactionType.INCOME -> {
                     totalIncome += tx.amount
-                    if (tx.paymentMethod == PaymentMethod.CASH) cashIncome += tx.amount
-                    else transferIncome += tx.amount
                     if (Formatters.isInMonth(tx.timestamp, nowYear, nowMonth)) {
                         currentMonthIncome += tx.amount
                     }
@@ -151,8 +150,6 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 TransactionType.EXPENSE -> {
                     totalExpense += tx.amount
-                    if (tx.paymentMethod == PaymentMethod.CASH) cashExpense += tx.amount
-                    else transferExpense += tx.amount
                     if (Formatters.isInMonth(tx.timestamp, nowYear, nowMonth)) {
                         currentMonthExpense += tx.amount
                     }
@@ -163,28 +160,20 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        var cashSavings = 0L
-        var digitalSavings = 0L
-        for (acc in base.savings) {
-            if (acc.category == SavingsCategory.TUNAI) {
-                cashSavings += acc.balance
-            } else {
-                digitalSavings += acc.balance
-            }
-        }
-        val totalSavings = cashSavings + digitalSavings
+        val balanceSummary = BalanceCalculator.computeBalances(
+            transactions = transactions,
+            savingsAccounts = base.savings,
+        )
         val totalUnpaid = base.bills.filter { !it.isPaid }.sumOf { it.amount }
-        val combinedCashBalance = (cashIncome - cashExpense) + cashSavings
-        val combinedTransferBalance = (transferIncome - transferExpense) + digitalSavings
 
         MoneyTrackUiState(
             isSettingsLoaded = loaded,
             isPinUnlocked = unlocked || !settings.pinEnabled || !settings.hasPinConfigured,
             allTransactions = transactions,
             recentTransactions = transactions.take(8),
-            totalBalance = combinedCashBalance + combinedTransferBalance,
-            cashBalance = combinedCashBalance,
-            transferBalance = combinedTransferBalance,
+            totalBalance = balanceSummary.totalBalance,
+            cashBalance = balanceSummary.cashBalance,
+            transferBalance = balanceSummary.transferBalance,
             totalIncomeAllTime = totalIncome,
             totalExpenseAllTime = totalExpense,
             currentMonthIncome = currentMonthIncome,
@@ -194,7 +183,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             chartIncomeTotal = chartMonthIncome,
             chartExpenseTotal = chartMonthExpense,
             savingsAccounts = base.savings,
-            totalSavingsBalance = totalSavings,
+            totalSavingsBalance = balanceSummary.totalSavings,
             billItems = base.bills,
             totalUnpaidBills = totalUnpaid,
             settings = settings,
@@ -248,6 +237,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
         timestamp: Long,
         note: String,
         isAutoCategorized: Boolean,
+        savingsAccountId: Long? = null,
     ) {
         if (amount <= 0L) return
         viewModelScope.launch {
@@ -261,6 +251,7 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
                 timestamp = timestamp,
                 note = note.trim(),
                 isAutoCategorized = isAutoCategorized,
+                savingsAccountId = savingsAccountId,
             )
             if (existingId != null && existingId > 0L) {
                 transactionRepository.updateTransaction(entity)
@@ -310,6 +301,27 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteSavingsAccount(account: SavingsAccountEntity) {
         viewModelScope.launch {
             reportRepository.deleteAccount(account)
+        }
+    }
+
+    fun transferBetweenAccounts(
+        from: SavingsAccountEntity,
+        to: SavingsAccountEntity,
+        amount: Long,
+        note: String,
+    ) {
+        if (amount <= 0L || from.id == to.id) return
+        viewModelScope.launch {
+            transactionRepository.transferBetweenAccounts(
+                fromAccountId = from.id,
+                fromAccountName = from.name,
+                fromIsCash = from.category == SavingsCategory.TUNAI,
+                toAccountId = to.id,
+                toAccountName = to.name,
+                toIsCash = to.category == SavingsCategory.TUNAI,
+                amount = amount,
+                note = note,
+            )
         }
     }
 
@@ -371,6 +383,11 @@ class MoneyTrackViewModel(application: Application) : AndroidViewModel(applicati
             }
             cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
         }
+    }
+
+    fun resetChartMonthToCurrent() {
+        val now = Calendar.getInstance()
+        selectedYearMonth.value = now.get(Calendar.YEAR) to now.get(Calendar.MONTH)
     }
 
     fun updateProfile(name: String, email: String) {

@@ -530,8 +530,12 @@ fun HomeScreen(
                     items = state.recentTransactions,
                     key = { it.id },
                 ) { tx ->
+                    val linkedAccountName = tx.savingsAccountId?.let { id ->
+                        state.savingsAccounts.firstOrNull { it.id == id }?.name
+                    }
                     TransactionRowCard(
                         transaction = tx,
+                        accountName = linkedAccountName,
                         onClick = { onTransactionClick(tx) },
                     )
                 }
@@ -668,6 +672,7 @@ fun TransactionRowCard(
     transaction: TransactionEntity,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    accountName: String? = null,
 ) {
     val isIncome = transaction.type == TransactionType.INCOME
     val amountColor = if (isIncome) IncomeEmerald else ExpenseCoral
@@ -732,9 +737,11 @@ fun TransactionRowCard(
                         color = methodColor.copy(alpha = 0.14f),
                     ) {
                         Text(
-                            text = transaction.paymentMethod.label,
+                            text = accountName ?: transaction.paymentMethod.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = methodColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }

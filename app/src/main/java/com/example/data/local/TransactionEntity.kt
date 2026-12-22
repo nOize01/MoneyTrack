@@ -18,4 +18,5 @@ data class TransactionEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val note: String = "",
     val isAutoCategorized: Boolean = false,
+    val savingsAccountId: Long? = null,
 )

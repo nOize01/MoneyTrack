@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,12 +72,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentPreference
+import com.example.data.model.SavingsCategory
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.domain.AutoCategorizer
+import com.example.domain.BalanceCalculator
 import com.example.ui.theme.CashAmber
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
@@ -88,7 +92,9 @@ import com.example.util.Formatters
 @Composable
 fun TransactionModalSheet(
     editingTransaction: TransactionEntity?,
+    savingsAccounts: List<SavingsAccountEntity>,
     paymentPreference: PaymentPreference,
+    preselectedAccountId: Long? = null,
     onDismiss: () -> Unit,
     onSave: (
         existingId: Long?,
@@ -100,6 +106,7 @@ fun TransactionModalSheet(
         timestamp: Long,
         note: String,
         isAutoCategorized: Boolean,
+        savingsAccountId: Long?,
     ) -> Unit,
     onDelete: ((TransactionEntity) -> Unit)? = null,
 ) {
@@ -122,10 +129,19 @@ fun TransactionModalSheet(
             editingTransaction?.category ?: TransactionCategory.forType(TransactionType.EXPENSE).first(),
         )
     }
-    var selectedPayment by remember(editingTransaction) {
+    val preselectedAccount = remember(preselectedAccountId, savingsAccounts) {
+        preselectedAccountId?.let { id -> savingsAccounts.firstOrNull { it.id == id } }
+    }
+    var selectedPayment by remember(editingTransaction, preselectedAccount) {
         mutableStateOf(
-            editingTransaction?.paymentMethod ?: when (paymentPreference) {
-                PaymentPreference.TRANSFER -> PaymentMethod.TRANSFER
+            when {
+                editingTransaction != null -> editingTransaction.paymentMethod
+                preselectedAccount != null -> if (preselectedAccount.category == SavingsCategory.TUNAI) {
+                    PaymentMethod.CASH
+                } else {
+                    PaymentMethod.TRANSFER
+                }
+                paymentPreference == PaymentPreference.TRANSFER -> PaymentMethod.TRANSFER
                 else -> PaymentMethod.CASH
             },
         )
@@ -137,15 +153,45 @@ fun TransactionModalSheet(
     var manualCategoryOverride by remember(editingTransaction) {
         mutableStateOf(editingTransaction != null)
     }
-    var manualPaymentOverride by remember(editingTransaction) {
-        mutableStateOf(editingTransaction != null)
+    var manualPaymentOverride by remember(editingTransaction, preselectedAccount) {
+        mutableStateOf(editingTransaction != null || preselectedAccount != null)
     }
+    var manualAccountOverride by remember(editingTransaction, preselectedAccount) {
+        mutableStateOf(editingTransaction != null || preselectedAccount != null)
+    }
+
+    fun firstMatchingAccount(method: PaymentMethod): SavingsAccountEntity? {
+        return savingsAccounts.firstOrNull { acc ->
+            if (method == PaymentMethod.CASH) acc.category == SavingsCategory.TUNAI
+            else acc.category != SavingsCategory.TUNAI
+        }
+    }
+
+    var selectedAccountId by remember(editingTransaction, preselectedAccount, savingsAccounts) {
+        mutableStateOf(
+            when {
+                editingTransaction != null -> editingTransaction.savingsAccountId?.takeIf { id ->
+                    savingsAccounts.any { it.id == id }
+                }
+                preselectedAccount != null -> preselectedAccount.id
+                else -> firstMatchingAccount(selectedPayment)?.id
+            },
+        )
+    }
+
     var isAutoBadgeVisible by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.isAutoCategorized ?: true)
     }
     var showDatePicker by remember { mutableStateOf(false) }
 
     val parsedAmount = amountText.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val selectedAccount = savingsAccounts.firstOrNull { it.id == selectedAccountId }
+
+    fun syncDefaultAccountFor(method: PaymentMethod) {
+        if (!manualAccountOverride) {
+            selectedAccountId = firstMatchingAccount(method)?.id
+        }
+    }
 
     fun runAutoDetection(
         text: String,
@@ -164,6 +210,7 @@ fun TransactionModalSheet(
         }
         if (!manualPaymentOverride) {
             selectedPayment = result.suggestedPaymentMethod
+            syncDefaultAccountFor(result.suggestedPaymentMethod)
         }
     }
 
@@ -386,6 +433,7 @@ fun TransactionModalSheet(
                             onClick = {
                                 selectedPayment = method
                                 manualPaymentOverride = true
+                                syncDefaultAccountFor(method)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -429,6 +477,110 @@ fun TransactionModalSheet(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Linked Savings Account Selector (Rekening / E-Wallet / E-Money / Tunai)
+            if (savingsAccounts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (selectedType == TransactionType.EXPENSE) {
+                                "Sumber Dana (Potong Saldo)"
+                            } else {
+                                "Rekening Tujuan (Tambah Saldo)"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val noneSelected = selectedAccountId == null
+                        FilterChip(
+                            selected = noneSelected,
+                            onClick = {
+                                selectedAccountId = null
+                                manualAccountOverride = true
+                            },
+                            label = { Text("Tanpa rekening") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier.testTag("account_chip_none"),
+                        )
+
+                        savingsAccounts.forEach { account ->
+                            val isSelected = selectedAccountId == account.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedAccountId = account.id
+                                    manualAccountOverride = true
+                                    manualPaymentOverride = true
+                                    selectedPayment = if (account.category == SavingsCategory.TUNAI) {
+                                        PaymentMethod.CASH
+                                    } else {
+                                        PaymentMethod.TRANSFER
+                                    }
+                                },
+                                label = {
+                                    Text("${account.name} • ${Formatters.formatCompactRupiah(account.balance)}")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = account.category.icon,
+                                        contentDescription = account.category.label,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = account.category.accentColor.copy(alpha = 0.16f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedLeadingIconColor = account.category.accentColor,
+                                ),
+                                modifier = Modifier.testTag("account_chip_${account.id}"),
+                            )
+                        }
+                    }
+
+                    if (selectedAccount != null && parsedAmount > 0L) {
+                        val projected = BalanceCalculator.previewAccountBalance(
+                            account = selectedAccount,
+                            newAmount = parsedAmount,
+                            newType = selectedType,
+                            editingTransaction = editingTransaction,
+                        )
+                        val isDeficit = projected < 0L
+                        val badgeColor = when {
+                            isDeficit -> ExpenseCoral
+                            selectedType == TransactionType.INCOME -> IncomeEmerald
+                            else -> MoneyTrackBlue
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = badgeColor.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Saldo ${selectedAccount.name} setelah transaksi: ${Formatters.formatRupiah(projected)}" +
+                                    if (isDeficit) " (melebihi saldo)" else "",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 }
@@ -581,6 +733,7 @@ fun TransactionModalSheet(
                                 selectedTimestamp,
                                 noteText,
                                 !manualCategoryOverride,
+                                selectedAccountId,
                             )
                             onDismiss()
                         }
