@@ -107,4 +107,32 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.PIN_ENABLED] = enabled
         }
     }
+
+    val evaluationNotesFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        prefs.asMap()
+            .filterKeys { it.name.startsWith(EVAL_NOTE_PREFIX) }
+            .mapNotNull { (key, value) ->
+                val text = value as? String ?: return@mapNotNull null
+                key.name.removePrefix(EVAL_NOTE_PREFIX) to text
+            }
+            .toMap()
+    }
+
+    suspend fun saveEvaluationNote(periodKey: String, note: String) {
+        val safeKey = periodKey.trim().take(64).replace(Regex("[^A-Za-z0-9_-]"), "_")
+        if (safeKey.isEmpty()) return
+        val prefKey = stringPreferencesKey("$EVAL_NOTE_PREFIX$safeKey")
+        val trimmed = note.take(1000)
+        context.dataStore.edit { prefs ->
+            if (trimmed.isBlank()) {
+                prefs.remove(prefKey)
+            } else {
+                prefs[prefKey] = trimmed
+            }
+        }
+    }
+
+    companion object {
+        private const val EVAL_NOTE_PREFIX = "eval_note_"
+    }
 }

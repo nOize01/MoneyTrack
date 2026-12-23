@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.moneytrack.mnytrk"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 6
-    versionName = (project.findProperty("appVersionName") as String?) ?: "1.2.1"
+    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 7
+    versionName = (project.findProperty("appVersionName") as String?) ?: "1.2.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

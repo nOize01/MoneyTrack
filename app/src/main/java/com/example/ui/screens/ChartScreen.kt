@@ -91,10 +91,15 @@ import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.ui.DonutSlice
 import com.example.ui.MoneyTrackUiState
+import com.example.ui.components.AnalysisCategoryRow
 import com.example.ui.components.ChartHeroAccent
 import com.example.ui.components.HeroInteractiveDonutChart
 import com.example.ui.components.MonthlyBudgetDialog
 import com.example.ui.components.SemiCircularGauge
+import com.example.ui.components.analisisDetailItems
+import com.example.ui.components.computeFinancialHealth
+import com.example.ui.components.computeSpendingHabits
+import com.example.ui.components.ringkasanDetailItems
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.MoneyTrackBlue
@@ -122,6 +127,7 @@ fun ChartScreen(
     onNextMonth: () -> Unit,
     onResetToCurrentMonth: () -> Unit = {},
     onUpdateBudget: (Long) -> Unit = {},
+    onSaveEvaluationNote: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember { mutableStateOf(ChartHeroTab.ANGGARAN) }
@@ -129,6 +135,9 @@ fun ChartScreen(
     var hideAmounts by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showDateRangePicker by remember { mutableStateOf(false) }
+    var showAnalysisTipBanner by remember { mutableStateOf(true) }
+    var showAllAnalysisTopTx by remember { mutableStateOf(false) }
+    var showHealthDetail by remember { mutableStateOf(false) }
     var customStartMillis by remember { mutableStateOf<Long?>(null) }
     var customEndMillis by remember { mutableStateOf<Long?>(null) }
     val isCustomRange = customStartMillis != null && customEndMillis != null
@@ -219,8 +228,61 @@ fun ChartScreen(
         Formatters.elapsedDaysInMonth(state.selectedYear, state.selectedMonth)
     }
     val safePerDay = if (remainingBudget > 0L) remainingBudget / remainingDays else 0L
-    val averagePerDay = filteredTransactions.sumOf { it.amount } / elapsedDays.coerceAtLeast(1)
-    val largestTx = filteredTransactions.maxByOrNull { it.amount }
+    val periodExpenseTransactions = remember(periodTransactions) {
+        periodTransactions.filter { it.type == TransactionType.EXPENSE }
+    }
+    val periodIncomeCount = remember(periodTransactions) {
+        periodTransactions.count { it.type == TransactionType.INCOME }
+    }
+    val expenseBreakdownForSummary = remember(periodExpenseTransactions) {
+        val total = periodExpenseTransactions.sumOf { it.amount }.coerceAtLeast(1L)
+        periodExpenseTransactions.groupBy { it.category }
+            .map { (cat, list) ->
+                val sum = list.sumOf { it.amount }
+                AnalysisCategoryRow(
+                    category = cat,
+                    amount = sum,
+                    percentage = (sum.toFloat() / total) * 100f,
+                    transactionCount = list.size,
+                )
+            }
+            .sortedByDescending { it.amount }
+    }
+    val analysisCategoryRows = remember(categoryBreakdown) {
+        categoryBreakdown.map { row ->
+            AnalysisCategoryRow(
+                category = row.category,
+                amount = row.amount,
+                percentage = row.percentage,
+                transactionCount = row.transactionCount,
+            )
+        }
+    }
+    val expenseHabits = remember(periodExpenseTransactions) {
+        computeSpendingHabits(periodExpenseTransactions)
+    }
+    val filteredHabits = remember(filteredTransactions) {
+        computeSpendingHabits(filteredTransactions)
+    }
+    val financialHealth = remember(monthIncome, monthExpense, monthlyBudget, periodExpenseTransactions) {
+        computeFinancialHealth(
+            income = monthIncome,
+            expense = monthExpense,
+            monthlyBudget = monthlyBudget,
+            expenseTransactions = periodExpenseTransactions,
+        )
+    }
+    val evalPeriodKey = if (isCustomRange) {
+        "range_${customStartMillis}_${customEndMillis}"
+    } else {
+        "${state.selectedYear}_${state.selectedMonth + 1}"
+    }
+    val summarySectionTitle = if (isCustomRange) {
+        if (Formatters.isSameDay(customStartMillis!!, customEndMillis!!)) "Ringkasan Harian"
+        else "Ringkasan Rentang"
+    } else {
+        "Ringkasan ${Formatters.formatMonthYear(state.selectedYear, state.selectedMonth).substringBefore(" ")}"
+    }
     val periodHeaderTitle = if (isCustomRange) {
         if (Formatters.isSameDay(customStartMillis!!, customEndMillis!!)) "Tanggal Dipilih"
         else "Rentang Tanggal"
@@ -719,210 +781,239 @@ fun ChartScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
 
-                    // Segmented Toggle: Pengeluaran | Pemasukan + Action Button
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    // Segmented Toggle: Pengeluaran | Pemasukan + Action Button (Analisis & Anggaran tabs)
+                    if (activeTab != ChartHeroTab.RINGKASAN) {
+                        item {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .padding(4.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                listOf(
-                                    TransactionType.EXPENSE,
-                                    TransactionType.INCOME,
-                                ).forEach { type ->
-                                    val selected = selectedFlowType == type
-                                    val pillBg by animateColorAsState(
-                                        targetValue = if (selected) MoneyTrackBlueNavy else Color.Transparent,
-                                        label = "flow_pill_bg_${type.name}",
-                                    )
-                                    val pillText by animateColorAsState(
-                                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        label = "flow_pill_text_${type.name}",
-                                    )
-                                    Surface(
-                                        onClick = { selectedFlowType = type },
-                                        shape = RoundedCornerShape(24.dp),
-                                        color = pillBg,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("chart_flow_${type.name.lowercase()}"),
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(28.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(4.dp),
+                                ) {
+                                    listOf(
+                                        TransactionType.EXPENSE,
+                                        TransactionType.INCOME,
+                                    ).forEach { type ->
+                                        val selected = selectedFlowType == type
+                                        val pillBg by animateColorAsState(
+                                            targetValue = if (selected) MoneyTrackBlueNavy else Color.Transparent,
+                                            label = "flow_pill_bg_${type.name}",
+                                        )
+                                        val pillText by animateColorAsState(
+                                            targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            label = "flow_pill_text_${type.name}",
+                                        )
+                                        Surface(
+                                            onClick = { selectedFlowType = type },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = pillBg,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("chart_flow_${type.name.lowercase()}"),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = type.label,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = pillText,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { showBudgetDialog = true },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "Ubah Anggaran Bulanan",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    when (activeTab) {
+                        ChartHeroTab.RINGKASAN -> {
+                            ringkasanDetailItems(
+                                sectionTitle = summarySectionTitle,
+                                periodLabel = if (isCustomRange) periodHeaderSubtitle else periodHeaderTitle,
+                                periodKey = evalPeriodKey,
+                                totalTxCount = periodTransactions.size,
+                                incomeCount = periodIncomeCount,
+                                expenseCount = periodExpenseTransactions.size,
+                                monthIncome = monthIncome,
+                                monthExpense = monthExpense,
+                                monthlyBudget = monthlyBudget,
+                                expenseTransactions = periodExpenseTransactions,
+                                topExpenseCategory = expenseBreakdownForSummary.firstOrNull(),
+                                habits = expenseHabits,
+                                health = financialHealth,
+                                hideAmounts = hideAmounts,
+                                savedNote = state.evaluationNotes[evalPeriodKey].orEmpty(),
+                                onSaveNote = onSaveEvaluationNote,
+                                displayMoney = ::displayMoney,
+                                showHealthDetail = showHealthDetail,
+                                onToggleHealthDetail = { showHealthDetail = !showHealthDetail },
+                            )
+                        }
+
+                        ChartHeroTab.ANALISIS -> {
+                            analisisDetailItems(
+                                selectedFlowType = selectedFlowType,
+                                categoryBreakdown = analysisCategoryRows,
+                                filteredTransactions = filteredTransactions,
+                                monthlyBudget = monthlyBudget,
+                                selectedSliceId = selectedSliceId,
+                                showTipBanner = showAnalysisTipBanner,
+                                showAllTopTx = showAllAnalysisTopTx,
+                                habits = filteredHabits,
+                                isCustomRange = isCustomRange,
+                                hideAmounts = hideAmounts,
+                                displayMoney = ::displayMoney,
+                                onOpenAnggaranTab = { activeTab = ChartHeroTab.ANGGARAN },
+                                onDismissTipBanner = { showAnalysisTipBanner = false },
+                                onToggleShowAllTopTx = { showAllAnalysisTopTx = !showAllAnalysisTopTx },
+                                onSelectCategory = { catName ->
+                                    selectedSliceId = if (selectedSliceId == catName) null else catName
+                                },
+                            )
+                        }
+
+                        ChartHeroTab.ANGGARAN -> {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = if (monthlyBudget > 0L) "Kelola batas anggaranmu" else "Belum tahu batas yang pas?",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = if (monthlyBudget > 0L) {
+                                                "Saran alokasi 50/30/20 dari ${displayCompactMoney(monthlyBudget)}: Kebutuhan ${displayCompactMoney(monthlyBudget * 50 / 100)}, Keinginan ${displayCompactMoney(monthlyBudget * 30 / 100)}, Tabungan ${displayCompactMoney(monthlyBudget * 20 / 100)}."
+                                            } else {
+                                                "Atur batas bulanan supaya sisa anggaran dan batas aman harian otomatis terpantau."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Button(
+                                            onClick = { showBudgetDialog = true },
+                                            shape = RoundedCornerShape(24.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MoneyTrackBlueNavy,
+                                                contentColor = Color.White,
+                                            ),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("chart_setup_budget_button"),
+                                        ) {
                                             Text(
-                                                text = type.label,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = pillText,
+                                                text = "Susun anggaran",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            Surface(
-                                onClick = { showBudgetDialog = true },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "Ubah Anggaran Bulanan",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
+                            item {
+                                Text(
+                                    text = "Realisasi ${selectedFlowType.label.lowercase()} bulanan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
                             }
-                        }
-                    }
 
-                    // Contextual Top Card inside Sheet
-                    if (activeTab == ChartHeroTab.ANGGARAN) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = if (monthlyBudget > 0L) "Kelola batas anggaranmu" else "Belum tahu batas yang pas?",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = if (monthlyBudget > 0L) {
-                                            "Saran alokasi 50/30/20 dari ${displayCompactMoney(monthlyBudget)}: Kebutuhan ${displayCompactMoney(monthlyBudget * 50 / 100)}, Keinginan ${displayCompactMoney(monthlyBudget * 30 / 100)}, Tabungan ${displayCompactMoney(monthlyBudget * 20 / 100)}."
-                                        } else {
-                                            "Atur batas bulanan supaya sisa anggaran dan batas aman harian otomatis terpantau."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Button(
-                                        onClick = { showBudgetDialog = true },
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MoneyTrackBlueNavy,
-                                            contentColor = Color.White,
-                                        ),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("chart_setup_budget_button"),
+                            if (categoryBreakdown.isEmpty()) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text(
-                                            text = "Susun anggaran",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(24.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isCustomRange) {
+                                                    "Belum ada ${selectedFlowType.label.lowercase()} di tanggal ini"
+                                                } else {
+                                                    "Belum ada ${selectedFlowType.label.lowercase()} di bulan ini"
+                                                },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                            Text(
+                                                text = "Gunakan tombol + untuk mencatat transaksi harianmu.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        }
-                    } else if (activeTab == ChartHeroTab.RINGKASAN) {
-                        item {
-                            SummaryInsightsStrip(
-                                averagePerDay = displayCompactMoney(averagePerDay),
-                                largestTransaction = largestTx,
-                                transactionCount = filteredTransactions.size,
-                                hideAmounts = hideAmounts,
-                            )
-                        }
-                    }
-
-                    // Section Title
-                    item {
-                        Text(
-                            text = when (activeTab) {
-                                ChartHeroTab.ANGGARAN -> "Realisasi ${selectedFlowType.label.lowercase()} bulanan"
-                                ChartHeroTab.ANALISIS -> "Rincian proporsi donat"
-                                ChartHeroTab.RINGKASAN -> "Distribusi kategori"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-
-                    if (categoryBreakdown.isEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = if (isCustomRange) {
-                                            "Belum ada ${selectedFlowType.label.lowercase()} di tanggal ini"
-                                        } else {
-                                            "Belum ada ${selectedFlowType.label.lowercase()} di bulan ini"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        text = "Gunakan tombol + untuk mencatat transaksi harianmu.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        items(categoryBreakdown, key = { it.category.name }) { row ->
-                            val isHighlighted = activeTab == ChartHeroTab.ANALISIS &&
-                                selectedSliceId == row.category.name
-                            val barColor = if (selectedFlowType == TransactionType.EXPENSE) {
-                                row.category.color
                             } else {
-                                IncomeEmerald
-                            }
-                            CategoryProgressItem(
-                                row = row,
-                                barColor = barColor,
-                                displayAmount = if (activeTab == ChartHeroTab.ANGGARAN && monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
-                                    displayCompactMoney(row.amount)
-                                } else {
-                                    displayMoney(row.amount)
-                                },
-                                referenceTotalText = if (activeTab == ChartHeroTab.ANGGARAN && monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
-                                    displayCompactMoney(monthlyBudget)
-                                } else null,
-                                progressFraction = if (activeTab == ChartHeroTab.ANGGARAN && monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
-                                    (row.amount.toFloat() / monthlyBudget.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    (row.percentage / 100f).coerceIn(0f, 1f)
-                                },
-                                isHighlighted = isHighlighted,
-                                onClick = {
-                                    if (activeTab == ChartHeroTab.ANALISIS) {
-                                        selectedSliceId = if (isHighlighted) null else row.category.name
+                                items(categoryBreakdown, key = { it.category.name }) { row ->
+                                    val barColor = if (selectedFlowType == TransactionType.EXPENSE) {
+                                        row.category.color
+                                    } else {
+                                        IncomeEmerald
                                     }
-                                },
-                            )
+                                    CategoryProgressItem(
+                                        row = row,
+                                        barColor = barColor,
+                                        displayAmount = if (monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
+                                            displayCompactMoney(row.amount)
+                                        } else {
+                                            displayMoney(row.amount)
+                                        },
+                                        referenceTotalText = if (monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
+                                            displayCompactMoney(monthlyBudget)
+                                        } else null,
+                                        progressFraction = if (monthlyBudget > 0L && selectedFlowType == TransactionType.EXPENSE) {
+                                            (row.amount.toFloat() / monthlyBudget.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            (row.percentage / 100f).coerceIn(0f, 1f)
+                                        },
+                                        isHighlighted = false,
+                                        onClick = { showBudgetDialog = true },
+                                    )
+                                }
+                            }
                         }
                     }
 

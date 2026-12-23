@@ -314,6 +314,7 @@ fun MoneyTrackApp(
                                     snackbarHostState.showSnackbar("Anggaran bulanan diperbarui")
                                 }
                             },
+                            onSaveEvaluationNote = viewModel::saveEvaluationNote,
                         )
                     }
                     composable(MoneyTrackTab.REPORT.route) {

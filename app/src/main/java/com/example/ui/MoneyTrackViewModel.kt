@@ -83,6 +83,7 @@ data class MoneyTrackUiState(
     val billItems: List<BillItemEntity> = emptyList(),
     val totalUnpaidBills: Long = 0L,
     val settings: UserSettings = UserSettings(),
+    val evaluationNotes: Map<String, String> = emptyMap(),
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val appVersionName: String = BuildConfig.VERSION_NAME,
@@ -135,6 +136,7 @@ class MoneyTrackViewModel(
     private val cloudError = MutableStateFlow<String?>(null)
     private val guestMigrationMessage = MutableStateFlow<String?>(null)
     private val localSettings = MutableStateFlow(UserSettings())
+    private val evaluationNotes = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val selectedYearMonth = MutableStateFlow(
         Calendar.getInstance().let { it.get(Calendar.YEAR) to it.get(Calendar.MONTH) },
@@ -167,10 +169,15 @@ class MoneyTrackViewModel(
             isSettingsLoaded.value = true
         }
 
-        // Observe device-local PIN & preferences
+        // Observe device-local PIN, preferences & evaluation notes
         viewModelScope.launch {
             preferencesRepository.settingsFlow.collect { prefs ->
                 localSettings.value = prefs
+            }
+        }
+        viewModelScope.launch {
+            preferencesRepository.evaluationNotesFlow.collect { notes ->
+                evaluationNotes.value = notes
             }
         }
 
@@ -205,8 +212,9 @@ class MoneyTrackViewModel(
                 isCloudSynced,
                 cloudError,
                 guestMigrationMessage,
-            ) { syncing, synced, error, migrationMsg ->
-                SyncSnapshot(syncing, synced, error, migrationMsg)
+                evaluationNotes,
+            ) { syncing, synced, error, migrationMsg, evalNotes ->
+                SyncSnapshot(syncing, synced, error, migrationMsg, evalNotes)
             }
             combine(dataFlow, metaFlow, statusFlow) { data, meta, sync ->
                 buildUiState(data, meta, sync)
@@ -463,9 +471,16 @@ class MoneyTrackViewModel(
             billItems = data.bills,
             totalUnpaidBills = totalUnpaid,
             settings = mergedSettings,
+            evaluationNotes = sync.evalNotes,
             updateCheckState = meta.updateState,
             updateDownloadState = meta.downloadState,
         )
+    }
+
+    fun saveEvaluationNote(periodKey: String, note: String) {
+        viewModelScope.launch {
+            preferencesRepository.saveEvaluationNote(periodKey, note)
+        }
     }
 
     fun dismissCloudError() {
@@ -956,5 +971,6 @@ class MoneyTrackViewModel(
         val synced: Boolean,
         val error: String?,
         val migrationMessage: String?,
+        val evalNotes: Map<String, String>,
     )
 }
