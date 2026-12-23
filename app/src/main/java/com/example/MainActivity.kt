@@ -30,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import com.example.ui.components.SavingsAccountDialog
 import com.example.ui.components.TransactionModalSheet
 import com.example.ui.components.UpdateDownloadDialog
 import com.example.ui.screens.AccountDetailScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PinLockScreen
@@ -82,10 +84,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            var continueAsGuest by rememberSaveable { mutableStateOf(false) }
 
             DisposableEffect(Unit) {
                 val listener = FirebaseAuth.AuthStateListener { auth ->
                     currentUser = auth.currentUser
+                    if (auth.currentUser != null) {
+                        continueAsGuest = false
+                    }
                 }
                 Firebase.auth.addAuthStateListener(listener)
                 onDispose {
@@ -93,52 +99,75 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val sessionKey = currentUser?.uid ?: "guest_local"
-            key(sessionKey) {
-                val context = LocalContext.current
-                val viewModel: MoneyTrackViewModel = viewModel(
-                    key = sessionKey,
-                    factory = MoneyTrackViewModel.factory(context.applicationContext, currentUser?.uid),
-                )
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-                val isDark = when (uiState.settings.themeMode) {
-                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                    ThemeMode.LIGHT -> false
-                    ThemeMode.DARK -> true
+            if (currentUser == null && !continueAsGuest) {
+                MoneyTrackTheme(darkTheme = isSystemInDarkTheme()) {
+                    AuthScreen(
+                        onAuthSuccess = {
+                            continueAsGuest = false
+                            currentUser = Firebase.auth.currentUser
+                        },
+                        onContinueAsGuest = {
+                            continueAsGuest = true
+                        },
+                    )
                 }
+            } else {
+                val sessionKey = currentUser?.uid ?: "guest_local"
+                key(sessionKey) {
+                    val context = LocalContext.current
+                    val viewModel: MoneyTrackViewModel = viewModel(
+                        key = sessionKey,
+                        factory = MoneyTrackViewModel.factory(context.applicationContext, currentUser?.uid),
+                    )
+                    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-                MoneyTrackTheme(darkTheme = isDark) {
-                    AnimatedContent(
-                        targetState = Triple(
-                            uiState.isSettingsLoaded,
-                            uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
-                            uiState.isPinUnlocked,
-                        ),
-                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                        label = "app_lock_gate",
-                    ) { (loaded, pinRequired, unlocked) ->
-                        when {
-                            !loaded -> {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(color = MoneyTrackBlue)
+                    val isDark = when (uiState.settings.themeMode) {
+                        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                        ThemeMode.LIGHT -> false
+                        ThemeMode.DARK -> true
+                    }
+
+                    MoneyTrackTheme(darkTheme = isDark) {
+                        AnimatedContent(
+                            targetState = Triple(
+                                uiState.isSettingsLoaded,
+                                uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
+                                uiState.isPinUnlocked,
+                            ),
+                            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
+                            label = "app_lock_gate",
+                        ) { (loaded, pinRequired, unlocked) ->
+                            when {
+                                !loaded -> {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(color = MoneyTrackBlue)
+                                    }
                                 }
-                            }
-                            pinRequired && !unlocked -> {
-                                PinLockScreen(
-                                    userName = uiState.settings.userName,
-                                    onVerifyPin = viewModel::verifyPin,
-                                )
-                            }
-                            else -> {
-                                MoneyTrackApp(
-                                    viewModel = viewModel,
-                                    isDarkTheme = isDark,
-                                    onAuthChanged = { currentUser = Firebase.auth.currentUser },
-                                )
+                                pinRequired && !unlocked -> {
+                                    PinLockScreen(
+                                        userName = uiState.settings.userName,
+                                        onVerifyPin = viewModel::verifyPin,
+                                    )
+                                }
+                                else -> {
+                                    MoneyTrackApp(
+                                        viewModel = viewModel,
+                                        isDarkTheme = isDark,
+                                        onAuthChanged = {
+                                            val updatedUser = Firebase.auth.currentUser
+                                            currentUser = updatedUser
+                                            if (updatedUser == null) {
+                                                continueAsGuest = false
+                                            }
+                                        },
+                                        onOpenAuthScreen = {
+                                            continueAsGuest = false
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -153,6 +182,7 @@ fun MoneyTrackApp(
     viewModel: MoneyTrackViewModel,
     isDarkTheme: Boolean,
     onAuthChanged: () -> Unit = {},
+    onOpenAuthScreen: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -427,6 +457,7 @@ fun MoneyTrackApp(
                                 }
                             },
                             onSignInSuccess = onAuthChanged,
+                            onOpenEmailLogin = onOpenAuthScreen,
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,

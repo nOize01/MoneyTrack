@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,9 +35,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
@@ -83,6 +89,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.remote.UpdateCheckState
 import com.example.ui.MoneyTrackUiState
 import com.example.ui.MoneyTrackViewModel
+import com.example.ui.auth.getAppSigningFingerprint
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
@@ -103,12 +110,14 @@ fun ProfileScreen(
     onDownloadUpdate: (UpdateCheckState.UpdateAvailable) -> Unit,
     onClearAllData: () -> Unit,
     onSignInSuccess: () -> Unit,
+    onOpenEmailLogin: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val appSha1 = remember(context) { getAppSigningFingerprint(context, "SHA-1") }
     var isSigningIn by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -308,24 +317,66 @@ fun ProfileScreen(
                                     color = ExpenseCoral.copy(alpha = 0.12f),
                                     border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.35f)),
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ErrorOutline,
-                                            contentDescription = null,
-                                            tint = ExpenseCoral,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = signInError!!,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = ExpenseCoral,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ErrorOutline,
+                                                contentDescription = null,
+                                                tint = ExpenseCoral,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(18.dp),
+                                            )
+                                            Text(
+                                                text = signInError!!,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ExpenseCoral,
+                                            )
+                                        }
+                                        if (!appSha1.isNullOrBlank()) {
+                                            HorizontalDivider(color = ExpenseCoral.copy(alpha = 0.25f))
+                                            Text(
+                                                text = "SHA-1 APK terpasang (pastikan terdaftar di Firebase Console → ${context.packageName}):",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = appSha1,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Alurna SHA-1", appSha1))
+                                                    Toast.makeText(context, "SHA-1 disalin", Toast.LENGTH_SHORT).show()
+                                                },
+                                                border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.45f)),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseCoral),
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("profile_copy_sha1_button"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Salin SHA-1", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -348,10 +399,13 @@ fun ProfileScreen(
                                         scope = scope,
                                         onAuthCancelled = { reason ->
                                             isSigningIn = false
-                                            signInError = if (!reason.isNullOrBlank()) {
-                                                "Masuk dibatalkan: $reason"
-                                            } else {
-                                                "Proses masuk dibatalkan. Jika jendela akun Google tidak muncul atau langsung menutup, pastikan APK ditandatangani dengan keystore yang SHA-1-nya terdaftar di Firebase."
+                                            signInError = when {
+                                                reason?.contains("activity is cancelled", ignoreCase = true) == true ->
+                                                    "Google Play Services menutup jendela login secara otomatis. Ini hampir selalu karena SHA-1 APK di bawah belum terdaftar di Firebase Console, atau email belum masuk Test Users di OAuth consent screen."
+                                                !reason.isNullOrBlank() ->
+                                                    "Masuk dibatalkan: $reason"
+                                                else ->
+                                                    "Proses masuk dibatalkan. Jika jendela akun Google tidak muncul atau langsung menutup, cocokkan SHA-1 di bawah dengan Firebase Console."
                                             }
                                         },
                                     )
@@ -384,6 +438,26 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Masuk dengan Email Google")
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenEmailLogin,
+                                enabled = !isSigningIn,
+                                border = BorderStroke(1.dp, MoneyTrackBlue.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MoneyTrackBlue),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_email_login_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Email,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Masuk / Daftar dengan Email")
                             }
                         } else {
                             Text(
