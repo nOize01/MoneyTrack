@@ -346,8 +346,13 @@ fun ProfileScreen(
                                             signInError = msg
                                         },
                                         scope = scope,
-                                        onAuthCancelled = {
+                                        onAuthCancelled = { reason ->
                                             isSigningIn = false
+                                            signInError = if (!reason.isNullOrBlank()) {
+                                                "Masuk dibatalkan: $reason"
+                                            } else {
+                                                "Proses masuk dibatalkan. Jika jendela akun Google tidak muncul atau langsung menutup, pastikan APK ditandatangani dengan keystore yang SHA-1-nya terdaftar di Firebase."
+                                            }
                                         },
                                     )
                                 },

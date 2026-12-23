@@ -216,7 +216,7 @@ fun AuthScreen(
                             errorMessage = msg
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { _ ->
                             isLoading = false
                         },
                     )
