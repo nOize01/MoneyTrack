@@ -191,6 +191,9 @@ class FirestoreSyncRepository(
     suspend fun ensureUserSettingsInitialized(
         displayName: String?,
         email: String?,
+        initialBudget: Long? = null,
+        initialThemeMode: ThemeMode? = null,
+        initialPaymentPreference: PaymentPreference? = null,
     ): Result<Unit> {
         val uid = try {
             requireUserId()
@@ -214,9 +217,9 @@ class FirestoreSyncRepository(
                             "userId" to uid,
                             "userName" to safeName,
                             "userEmail" to safeEmail,
-                            "monthlyBudget" to 5_000_000L,
-                            "themeMode" to ThemeMode.LIGHT.name,
-                            "paymentPreference" to PaymentPreference.AUTO.name,
+                            "monthlyBudget" to (initialBudget ?: 5_000_000L).coerceIn(0L, 999_999_999_999L),
+                            "themeMode" to (initialThemeMode ?: ThemeMode.LIGHT).name,
+                            "paymentPreference" to (initialPaymentPreference ?: PaymentPreference.AUTO).name,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp(),
                         ),
@@ -738,10 +741,11 @@ class FirestoreSyncRepository(
     }
 
     /**
-     * One-time helper: if a user had existing local Room data before signing into cloud sync
-     * and their cloud account has zero records yet, migrate local records cleanly so nothing is lost.
+     * Merges all local guest Room records (accounts, transactions with preserved account links,
+     * and bills/receivables) into the signed-in user's Firestore account using fresh non-colliding
+     * IDs so records created before login are never lost and never overwrite existing cloud items.
      */
-    suspend fun migrateLocalIfCloudEmpty(
+    suspend fun mergeLocalGuestData(
         localTransactions: List<TransactionEntity>,
         localAccounts: List<SavingsAccountEntity>,
         localBills: List<BillItemEntity>,
@@ -756,21 +760,17 @@ class FirestoreSyncRepository(
         }
         val path = "users/$uid"
         return try {
-            val hasCloudTx = !transactionsCol(uid).limit(1).get().await().isEmpty
-            val hasCloudAcc = !accountsCol(uid).limit(1).get().await().isEmpty
-            val hasCloudBill = !billsCol(uid).limit(1).get().await().isEmpty
-            if (hasCloudTx || hasCloudAcc || hasCloudBill) {
-                return Result.success(0)
-            }
-
-            var migrated = 0
             val now = System.currentTimeMillis()
             val ops = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+            val accountIdMap = mutableMapOf<Long, Long>()
 
             localAccounts.forEach { acc ->
-                val id = acc.id.takeIf { it > 0L } ?: nextLocalId()
+                val newId = nextLocalId()
+                if (acc.id > 0L) {
+                    accountIdMap[acc.id] = newId
+                }
                 val map = mapOf(
-                    "localId" to id,
+                    "localId" to newId,
                     "name" to sanitize(acc.name.ifBlank { "Rekening" }, 80),
                     "category" to acc.category.name,
                     "accountNumber" to sanitize(acc.accountNumber, 80),
@@ -780,13 +780,14 @@ class FirestoreSyncRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                ops.add(accountsCol(uid).document(accDocId(id)) to map)
+                ops.add(accountsCol(uid).document(accDocId(newId)) to map)
             }
 
             localTransactions.forEach { tx ->
-                val id = tx.id.takeIf { it > 0L } ?: nextLocalId()
+                val newId = nextLocalId()
+                val remappedAccountId = tx.savingsAccountId?.let { oldId -> accountIdMap[oldId] }
                 val map = mutableMapOf<String, Any?>(
-                    "localId" to id,
+                    "localId" to newId,
                     "title" to sanitize(tx.title.ifBlank { tx.category.label }, 120),
                     "amount" to clampAmount(tx.amount, minVal = 1L),
                     "type" to tx.type.name,
@@ -795,18 +796,18 @@ class FirestoreSyncRepository(
                     "timestamp" to tx.timestamp.coerceAtLeast(1L),
                     "note" to sanitize(tx.note, 500),
                     "autoCategorized" to tx.isAutoCategorized,
-                    "savingsAccountId" to tx.savingsAccountId?.takeIf { it > 0L },
+                    "savingsAccountId" to remappedAccountId,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
                 @Suppress("UNCHECKED_CAST")
-                ops.add(transactionsCol(uid).document(txDocId(id)) to (map as Map<String, Any>))
+                ops.add(transactionsCol(uid).document(txDocId(newId)) to (map as Map<String, Any>))
             }
 
             localBills.forEach { bill ->
-                val id = bill.id.takeIf { it > 0L } ?: nextLocalId()
+                val newId = nextLocalId()
                 val map = mapOf(
-                    "localId" to id,
+                    "localId" to newId,
                     "title" to sanitize(bill.title.ifBlank { "Tagihan" }, 120),
                     "kind" to bill.kind.name,
                     "amount" to clampAmount(bill.amount, minVal = 1L),
@@ -819,9 +820,10 @@ class FirestoreSyncRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-                ops.add(billsCol(uid).document(billDocId(id)) to map)
+                ops.add(billsCol(uid).document(billDocId(newId)) to map)
             }
 
+            var migrated = 0
             ops.chunked(400).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { (ref, payload) -> batch.set(ref, payload) }

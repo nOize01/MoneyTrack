@@ -27,6 +27,9 @@ interface SavingsAccountDao {
 
     @Delete
     suspend fun delete(account: SavingsAccountEntity)
+
+    @Query("DELETE FROM savings_accounts")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -42,4 +45,7 @@ interface BillItemDao {
 
     @Delete
     suspend fun delete(bill: BillItemEntity)
+
+    @Query("DELETE FROM bill_items")
+    suspend fun deleteAll()
 }

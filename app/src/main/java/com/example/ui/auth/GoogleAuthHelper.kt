@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -92,7 +94,7 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Konfigurasi Google Sign-In tidak ditemukan.")
+        onAuthError("Konfigurasi Google Sign-In belum tersedia pada build aplikasi ini.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -107,16 +109,34 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Jenis kredensial tidak dikenali.")
+                onAuthError("Jenis kredensial Google tidak dikenali.")
             }
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credential available: ${e.message}", e)
+            onAuthError(
+                "Tidak ada akun Google yang tersedia di perangkat atau SHA-1 keystore APK belum terdaftar di Firebase Console.",
+            )
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GetCredentialException) {
+            Log.e("Auth", "Credential error during Google Sign-In: ${e.type} - ${e.message}", e)
+            val detail = e.errorMessage?.toString().orEmpty()
+            val hint = if (detail.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                detail.contains("10") ||
+                detail.contains("SHA", ignoreCase = true) ||
+                detail.contains("certificate", ignoreCase = true)
+            ) {
+                "Gagal verifikasi aplikasi (SHA-1 keystore APK ini belum terdaftar di Firebase Console)."
+            } else {
+                detail.ifBlank { "Gagal masuk dengan email Google. Pastikan koneksi internet & Google Play Services aktif." }
+            }
+            onAuthError(hint)
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Gagal masuk dengan akun Google.")
+            onAuthError(e.localizedMessage ?: "Gagal masuk dengan email Google.")
         }
     }
 }

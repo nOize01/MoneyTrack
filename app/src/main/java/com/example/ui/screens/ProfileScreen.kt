@@ -26,9 +26,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
@@ -72,13 +74,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.model.PaymentPreference
 import com.example.data.model.ThemeMode
 import com.example.data.remote.UpdateCheckState
 import com.example.ui.MoneyTrackUiState
 import com.example.ui.MoneyTrackViewModel
+import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.MoneyTrackBlue
@@ -97,10 +102,15 @@ fun ProfileScreen(
     onCheckUpdatesNow: () -> Unit,
     onDownloadUpdate: (UpdateCheckState.UpdateAvailable) -> Unit,
     onClearAllData: () -> Unit,
+    onSignInSuccess: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var isSigningIn by remember { mutableStateOf(false) }
+    var signInError by remember { mutableStateOf<String?>(null) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
@@ -223,6 +233,10 @@ fun ProfileScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val localRecordCount = state.allTransactions.size +
+                            state.savingsAccounts.size +
+                            state.billItems.size
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -231,58 +245,166 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(IncomeEmerald.copy(alpha = 0.14f)),
+                                    .background(
+                                        (if (state.isGuestMode) MoneyTrackBlue else IncomeEmerald).copy(alpha = 0.14f),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CloudDone,
+                                    imageVector = if (state.isGuestMode) {
+                                        Icons.Rounded.CloudUpload
+                                    } else {
+                                        Icons.Rounded.CloudDone
+                                    },
                                     contentDescription = null,
-                                    tint = IncomeEmerald,
+                                    tint = if (state.isGuestMode) MoneyTrackBlue else IncomeEmerald,
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Akun & Sinkronisasi Cloud",
+                                    text = if (state.isGuestMode) {
+                                        "Mode Tamu Lokal"
+                                    } else {
+                                        "Akun & Sinkronisasi Cloud"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
                                     text = when {
+                                        state.isGuestMode -> {
+                                            if (localRecordCount > 0) {
+                                                "$localRecordCount catatan tersimpan di perangkat ini"
+                                            } else {
+                                                "Belum terhubung ke email Google"
+                                            }
+                                        }
                                         state.cloudError != null -> state.cloudError
                                         state.isCloudSyncing -> "Menyinkronkan data..."
                                         state.isCloudSynced -> "Aktif • ${state.authEmail.ifBlank { state.settings.userEmail }}"
                                         else -> state.authEmail.ifBlank { state.settings.userEmail }
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.cloudError != null) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (!state.isGuestMode && state.cloudError != null) {
+                                        ExpenseCoral
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
 
-                        Text(
-                            text = "Masuk dengan email yang sama di perangkat lain untuk membuka seluruh saldo, rekening, transaksi, dan anggaran secara otomatis.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        OutlinedButton(
-                            onClick = { showSignOutConfirmDialog = true },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseCoral),
-                            border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.45f)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("profile_sign_out_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                        if (state.isGuestMode) {
+                            Text(
+                                text = "Semua catatan yang kamu buat sekarang tetap tersimpan di perangkat. Saat masuk dengan email Google, seluruh catatan otomatis dicadangkan dan disinkronkan ke cloud.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Keluar Akun")
+
+                            if (signInError != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ExpenseCoral.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.35f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = ExpenseCoral,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = signInError!!,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ExpenseCoral,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    signInError = null
+                                    isSigningIn = true
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        onAuthSuccess = {
+                                            isSigningIn = false
+                                            onSignInSuccess()
+                                        },
+                                        onAuthError = { msg ->
+                                            isSigningIn = false
+                                            signInError = msg
+                                        },
+                                        scope = scope,
+                                        onAuthCancelled = {
+                                            isSigningIn = false
+                                        },
+                                    )
+                                },
+                                enabled = !isSigningIn,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MoneyTrackBlue,
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_google_sign_in_button"),
+                            ) {
+                                if (isSigningIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Menghubungkan akun...")
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Masuk dengan Email Google")
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Masuk dengan email yang sama di perangkat lain untuk membuka seluruh saldo, rekening, transaksi, dan anggaran secara otomatis.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            OutlinedButton(
+                                onClick = { showSignOutConfirmDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ExpenseCoral),
+                                border = BorderStroke(1.dp, ExpenseCoral.copy(alpha = 0.45f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_sign_out_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Keluar Akun")
+                            }
                         }
                     }
                 }
@@ -896,7 +1018,13 @@ fun ProfileScreen(
             onDismissRequest = { showClearConfirmDialog = false },
             title = { Text("Hapus Semua Transaksi?") },
             text = {
-                Text("Seluruh catatan pemasukan dan pengeluaran yang tersinkron di akun cloud kamu akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.")
+                Text(
+                    if (state.isGuestMode) {
+                        "Seluruh catatan pemasukan dan pengeluaran lokal di perangkat ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan."
+                    } else {
+                        "Seluruh catatan pemasukan dan pengeluaran yang tersinkron di akun cloud kamu akan dihapus permanen. Tindakan ini tidak dapat dibatalkan."
+                    },
+                )
             },
             confirmButton = {
                 TextButton(

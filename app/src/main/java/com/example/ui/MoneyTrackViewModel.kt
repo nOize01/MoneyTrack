@@ -11,6 +11,8 @@ import com.example.data.local.BillItemEntity
 import com.example.data.local.MoneyTrackDatabase
 import com.example.data.local.SavingsAccountEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.repository.TransactionRepository
+import androidx.room.withTransaction
 import com.example.data.model.BillKind
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PaymentPreference
@@ -57,9 +59,11 @@ data class DonutSlice(
 data class MoneyTrackUiState(
     val isSettingsLoaded: Boolean = false,
     val isPinUnlocked: Boolean = false,
-    val isCloudSyncing: Boolean = true,
+    val isGuestMode: Boolean = true,
+    val isCloudSyncing: Boolean = false,
     val isCloudSynced: Boolean = false,
     val cloudError: String? = null,
+    val guestMigrationMessage: String? = null,
     val authEmail: String = "",
     val allTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
@@ -87,9 +91,12 @@ data class MoneyTrackUiState(
 
 class MoneyTrackViewModel(
     appContext: Context,
-    private val userId: String,
+    private val userId: String?,
     private val syncRepository: FirestoreSyncRepository = FirestoreSyncRepository(appContext),
 ) : ViewModel() {
+
+    val isGuestMode: Boolean
+        get() = userId.isNullOrBlank()
 
     companion object {
         const val GITHUB_OWNER = "nOize01"
@@ -97,7 +104,7 @@ class MoneyTrackViewModel(
         const val GITHUB_REPO_URL = "https://github.com/nOize01/MoneyTrack"
         const val GITHUB_RELEASES_URL = "https://github.com/nOize01/MoneyTrack/releases"
 
-        fun factory(context: Context, userId: String): ViewModelProvider.Factory = viewModelFactory {
+        fun factory(context: Context, userId: String?): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 MoneyTrackViewModel(
                     appContext = context.applicationContext,
@@ -108,19 +115,25 @@ class MoneyTrackViewModel(
     }
 
     private val localDb = MoneyTrackDatabase.getInstance(appContext)
+    private val localTxRepository = TransactionRepository(
+        dao = localDb.transactionDao(),
+        savingsDao = localDb.savingsAccountDao(),
+        database = localDb,
+    )
     private val preferencesRepository = UserPreferencesRepository(appContext)
     val updateManager = AppUpdateManager(appContext)
 
-    private val authUser = Firebase.auth.currentUser
+    private val authUser = if (!userId.isNullOrBlank()) Firebase.auth.currentUser else null
     private val authEmailValue = authUser?.email.orEmpty()
 
     private val cloudTransactions = MutableStateFlow<List<TransactionEntity>>(emptyList())
     private val cloudAccounts = MutableStateFlow<List<SavingsAccountEntity>>(emptyList())
     private val cloudBills = MutableStateFlow<List<BillItemEntity>>(emptyList())
     private val cloudSettings = MutableStateFlow<FirestoreUserSettings?>(null)
-    private val isCloudSyncing = MutableStateFlow(true)
+    private val isCloudSyncing = MutableStateFlow(!userId.isNullOrBlank())
     private val isCloudSynced = MutableStateFlow(false)
     private val cloudError = MutableStateFlow<String?>(null)
+    private val guestMigrationMessage = MutableStateFlow<String?>(null)
     private val localSettings = MutableStateFlow(UserSettings())
 
     private val selectedYearMonth = MutableStateFlow(
@@ -133,7 +146,12 @@ class MoneyTrackViewModel(
     private val isSettingsLoaded = MutableStateFlow(false)
     private val isPinUnlocked = MutableStateFlow(false)
 
-    private val _uiState = MutableStateFlow(MoneyTrackUiState(authEmail = authEmailValue))
+    private val _uiState = MutableStateFlow(
+        MoneyTrackUiState(
+            isGuestMode = userId.isNullOrBlank(),
+            authEmail = authEmailValue,
+        ),
+    )
     val uiState: StateFlow<MoneyTrackUiState> = _uiState.asStateFlow()
 
     private val listenerJobs = mutableListOf<Job>()
@@ -186,8 +204,9 @@ class MoneyTrackViewModel(
                 isCloudSyncing,
                 isCloudSynced,
                 cloudError,
-            ) { syncing, synced, error ->
-                SyncSnapshot(syncing, synced, error)
+                guestMigrationMessage,
+            ) { syncing, synced, error, migrationMsg ->
+                SyncSnapshot(syncing, synced, error, migrationMsg)
             }
             combine(dataFlow, metaFlow, statusFlow) { data, meta, sync ->
                 buildUiState(data, meta, sync)
@@ -196,29 +215,51 @@ class MoneyTrackViewModel(
             }
         }
 
-        // Initialize cloud profile and migrate any pre-existing Room records if cloud is empty
-        viewModelScope.launch {
-            syncRepository.ensureUserSettingsInitialized(
-                displayName = authUser?.displayName,
-                email = authUser?.email,
-            )
-            try {
-                val localTx = localDb.transactionDao().getAllTransactions().first()
-                val localAcc = localDb.savingsAccountDao().getAllAccounts().first()
-                val localBills = localDb.billItemDao().getAllBills().first()
-                if (localTx.isNotEmpty() || localAcc.isNotEmpty() || localBills.isNotEmpty()) {
-                    syncRepository.migrateLocalIfCloudEmpty(
-                        localTransactions = localTx,
-                        localAccounts = localAcc,
-                        localBills = localBills,
-                    )
+        if (userId.isNullOrBlank()) {
+            startLocalGuestObservers()
+        } else {
+            // Initialize cloud profile and automatically merge any local guest records into cloud
+            viewModelScope.launch {
+                val initialLocal = preferencesRepository.settingsFlow.first()
+                syncRepository.ensureUserSettingsInitialized(
+                    displayName = authUser?.displayName ?: initialLocal.userName,
+                    email = authUser?.email ?: initialLocal.userEmail,
+                    initialBudget = initialLocal.monthlyBudget,
+                    initialThemeMode = initialLocal.themeMode,
+                    initialPaymentPreference = initialLocal.paymentPreference,
+                )
+                try {
+                    val localTx = localDb.transactionDao().getAllTransactions().first()
+                    val localAcc = localDb.savingsAccountDao().getAllAccounts().first()
+                    val localBills = localDb.billItemDao().getAllBills().first()
+                    if (localTx.isNotEmpty() || localAcc.isNotEmpty() || localBills.isNotEmpty()) {
+                        syncRepository.mergeLocalGuestData(
+                            localTransactions = localTx,
+                            localAccounts = localAcc,
+                            localBills = localBills,
+                        ).onSuccess { count ->
+                            // Clear migrated local guest rows so they never duplicate on future logins
+                            localDb.withTransaction {
+                                localDb.transactionDao().deleteAll()
+                                localDb.savingsAccountDao().deleteAll()
+                                localDb.billItemDao().deleteAll()
+                            }
+                            if (count > 0) {
+                                guestMigrationMessage.value =
+                                    "$count catatan lokal berhasil disinkronkan ke akun Google Anda!"
+                            }
+                        }.onFailure { err ->
+                            cloudError.value =
+                                "Gagal menyinkronkan catatan lokal: ${err.localizedMessage ?: "coba lagi"}"
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Non-fatal: continue with cloud streams
                 }
-            } catch (_: Exception) {
-                // Non-fatal: continue with cloud streams
             }
+            startCloudListeners(userId)
         }
 
-        startCloudListeners()
         updateManager.cleanupAfterUpgrade()
         if (!hasAutoCheckedUpdate) {
             hasAutoCheckedUpdate = true
@@ -226,7 +267,28 @@ class MoneyTrackViewModel(
         }
     }
 
-    private fun startCloudListeners() {
+    private fun startLocalGuestObservers() {
+        stopCloudListeners()
+        isCloudSyncing.value = false
+        isCloudSynced.value = false
+        listenerJobs += viewModelScope.launch {
+            localDb.transactionDao().getAllTransactions().collect { txs ->
+                cloudTransactions.value = txs
+            }
+        }
+        listenerJobs += viewModelScope.launch {
+            localDb.savingsAccountDao().getAllAccounts().collect { accs ->
+                cloudAccounts.value = accs
+            }
+        }
+        listenerJobs += viewModelScope.launch {
+            localDb.billItemDao().getAllBills().collect { bills ->
+                cloudBills.value = bills
+            }
+        }
+    }
+
+    private fun startCloudListeners(activeUid: String) {
         stopCloudListeners()
         var txReady = false
         var accReady = false
@@ -241,7 +303,7 @@ class MoneyTrackViewModel(
         }
 
         listenerJobs += viewModelScope.launch {
-            syncRepository.observeTransactions(userId).collect { result ->
+            syncRepository.observeTransactions(activeUid).collect { result ->
                 when (result) {
                     is CloudStreamResult.Success -> {
                         cloudTransactions.value = result.data
@@ -257,7 +319,7 @@ class MoneyTrackViewModel(
             }
         }
         listenerJobs += viewModelScope.launch {
-            syncRepository.observeSavingsAccounts(userId).collect { result ->
+            syncRepository.observeSavingsAccounts(activeUid).collect { result ->
                 when (result) {
                     is CloudStreamResult.Success -> {
                         cloudAccounts.value = result.data
@@ -272,7 +334,7 @@ class MoneyTrackViewModel(
             }
         }
         listenerJobs += viewModelScope.launch {
-            syncRepository.observeBillItems(userId).collect { result ->
+            syncRepository.observeBillItems(activeUid).collect { result ->
                 when (result) {
                     is CloudStreamResult.Success -> {
                         cloudBills.value = result.data
@@ -287,7 +349,7 @@ class MoneyTrackViewModel(
             }
         }
         listenerJobs += viewModelScope.launch {
-            syncRepository.observeUserSettings(userId).collect { result ->
+            syncRepository.observeUserSettings(activeUid).collect { result ->
                 when (result) {
                     is CloudStreamResult.Success -> {
                         cloudSettings.value = result.data
@@ -377,9 +439,11 @@ class MoneyTrackViewModel(
         return MoneyTrackUiState(
             isSettingsLoaded = meta.loaded,
             isPinUnlocked = meta.unlocked || !mergedSettings.pinEnabled || !mergedSettings.hasPinConfigured,
+            isGuestMode = isGuestMode,
             isCloudSyncing = sync.syncing,
             isCloudSynced = sync.synced,
             cloudError = sync.error,
+            guestMigrationMessage = sync.migrationMessage,
             authEmail = authEmailValue.ifBlank { mergedSettings.userEmail },
             allTransactions = transactions,
             recentTransactions = transactions.take(8),
@@ -406,6 +470,10 @@ class MoneyTrackViewModel(
 
     fun dismissCloudError() {
         cloudError.value = null
+    }
+
+    fun dismissGuestMigrationMessage() {
+        guestMigrationMessage.value = null
     }
 
     fun verifyPin(rawPin: String): Boolean {
@@ -458,22 +526,38 @@ class MoneyTrackViewModel(
                 isAutoCategorized = isAutoCategorized,
                 savingsAccountId = savingsAccountId,
             )
-            syncRepository.saveTransaction(entity)
-                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan transaksi." }
+            if (isGuestMode) {
+                if (existingId != null && existingId > 0L) {
+                    localTxRepository.updateTransaction(entity)
+                } else {
+                    localTxRepository.insertTransaction(entity)
+                }
+            } else {
+                syncRepository.saveTransaction(entity)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan transaksi." }
+            }
         }
     }
 
     fun deleteTransaction(transaction: TransactionEntity) {
         viewModelScope.launch {
-            syncRepository.deleteTransaction(transaction)
-                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus transaksi." }
+            if (isGuestMode) {
+                localTxRepository.deleteTransaction(transaction)
+            } else {
+                syncRepository.deleteTransaction(transaction)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus transaksi." }
+            }
         }
     }
 
     fun clearAllTransactions() {
         viewModelScope.launch {
-            syncRepository.clearAllTransactions()
-                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus semua transaksi." }
+            if (isGuestMode) {
+                localTxRepository.clearAllTransactions()
+            } else {
+                syncRepository.clearAllTransactions()
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus semua transaksi." }
+            }
         }
     }
 
@@ -487,24 +571,36 @@ class MoneyTrackViewModel(
     ) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            syncRepository.saveSavingsAccount(
-                SavingsAccountEntity(
-                    id = existingId ?: 0L,
-                    name = name.trim(),
-                    category = category,
-                    accountNumber = accountNumber.trim(),
-                    balance = balance.coerceAtLeast(0L),
-                    note = note.trim(),
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan rekening." }
+            val entity = SavingsAccountEntity(
+                id = existingId ?: 0L,
+                name = name.trim(),
+                category = category,
+                accountNumber = accountNumber.trim(),
+                balance = balance.coerceAtLeast(0L),
+                note = note.trim(),
+                updatedAt = System.currentTimeMillis(),
+            )
+            if (isGuestMode) {
+                if (existingId != null && existingId > 0L) {
+                    localDb.savingsAccountDao().update(entity)
+                } else {
+                    localDb.savingsAccountDao().insert(entity)
+                }
+            } else {
+                syncRepository.saveSavingsAccount(entity)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan rekening." }
+            }
         }
     }
 
     fun deleteSavingsAccount(account: SavingsAccountEntity) {
         viewModelScope.launch {
-            syncRepository.deleteSavingsAccount(account)
-                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus rekening." }
+            if (isGuestMode) {
+                localDb.savingsAccountDao().delete(account)
+            } else {
+                syncRepository.deleteSavingsAccount(account)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus rekening." }
+            }
         }
     }
 
@@ -516,14 +612,29 @@ class MoneyTrackViewModel(
     ) {
         if (amount <= 0L || from.id == to.id) return
         viewModelScope.launch {
-            syncRepository.transferBetweenAccounts(
-                from = from,
-                fromIsCash = from.category == SavingsCategory.TUNAI,
-                to = to,
-                toIsCash = to.category == SavingsCategory.TUNAI,
-                amount = amount,
-                note = note,
-            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal melakukan transfer." }
+            val fromIsCash = from.category == SavingsCategory.TUNAI
+            val toIsCash = to.category == SavingsCategory.TUNAI
+            if (isGuestMode) {
+                localTxRepository.transferBetweenAccounts(
+                    fromAccountId = from.id,
+                    fromAccountName = from.name,
+                    fromIsCash = fromIsCash,
+                    toAccountId = to.id,
+                    toAccountName = to.name,
+                    toIsCash = toIsCash,
+                    amount = amount,
+                    note = note,
+                )
+            } else {
+                syncRepository.transferBetweenAccounts(
+                    from = from,
+                    fromIsCash = fromIsCash,
+                    to = to,
+                    toIsCash = toIsCash,
+                    amount = amount,
+                    note = note,
+                ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal melakukan transfer." }
+            }
         }
     }
 
@@ -540,38 +651,54 @@ class MoneyTrackViewModel(
     ) {
         if (title.isBlank() || amount <= 0L) return
         viewModelScope.launch {
-            syncRepository.saveBillItem(
-                BillItemEntity(
-                    id = existingId ?: 0L,
-                    title = title.trim(),
-                    kind = kind,
-                    amount = amount,
-                    dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
-                    dueDateText = dueDateText.trim(),
-                    counterparty = counterparty.trim(),
-                    isPaid = isPaid,
-                    note = note.trim(),
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan tagihan." }
+            val entity = BillItemEntity(
+                id = existingId ?: 0L,
+                title = title.trim(),
+                kind = kind,
+                amount = amount,
+                dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+                dueDateText = dueDateText.trim(),
+                counterparty = counterparty.trim(),
+                isPaid = isPaid,
+                note = note.trim(),
+                updatedAt = System.currentTimeMillis(),
+            )
+            if (isGuestMode) {
+                if (existingId != null && existingId > 0L) {
+                    localDb.billItemDao().update(entity)
+                } else {
+                    localDb.billItemDao().insert(entity)
+                }
+            } else {
+                syncRepository.saveBillItem(entity)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menyimpan tagihan." }
+            }
         }
     }
 
     fun toggleBillPaid(bill: BillItemEntity) {
         viewModelScope.launch {
-            syncRepository.saveBillItem(
-                bill.copy(
-                    isPaid = !bill.isPaid,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            ).onFailure { cloudError.value = it.localizedMessage ?: "Gagal memperbarui status tagihan." }
+            val updated = bill.copy(
+                isPaid = !bill.isPaid,
+                updatedAt = System.currentTimeMillis(),
+            )
+            if (isGuestMode) {
+                localDb.billItemDao().update(updated)
+            } else {
+                syncRepository.saveBillItem(updated)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal memperbarui status tagihan." }
+            }
         }
     }
 
     fun deleteBillItem(bill: BillItemEntity) {
         viewModelScope.launch {
-            syncRepository.deleteBillItem(bill)
-                .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus tagihan." }
+            if (isGuestMode) {
+                localDb.billItemDao().delete(bill)
+            } else {
+                syncRepository.deleteBillItem(bill)
+                    .onFailure { cloudError.value = it.localizedMessage ?: "Gagal menghapus tagihan." }
+            }
         }
     }
 
@@ -595,31 +722,39 @@ class MoneyTrackViewModel(
     fun updateProfile(name: String, email: String) {
         viewModelScope.launch {
             preferencesRepository.updateProfile(name, email)
-            syncRepository.updateUserSettings(
-                userName = name,
-                userEmail = authEmailValue.ifBlank { email },
-            )
+            if (!isGuestMode) {
+                syncRepository.updateUserSettings(
+                    userName = name,
+                    userEmail = authEmailValue.ifBlank { email },
+                )
+            }
         }
     }
 
     fun updateMonthlyBudget(budget: Long) {
         viewModelScope.launch {
             preferencesRepository.updateMonthlyBudget(budget)
-            syncRepository.updateUserSettings(monthlyBudget = budget)
+            if (!isGuestMode) {
+                syncRepository.updateUserSettings(monthlyBudget = budget)
+            }
         }
     }
 
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             preferencesRepository.updateThemeMode(mode)
-            syncRepository.updateUserSettings(themeMode = mode)
+            if (!isGuestMode) {
+                syncRepository.updateUserSettings(themeMode = mode)
+            }
         }
     }
 
     fun updatePaymentPreference(pref: PaymentPreference) {
         viewModelScope.launch {
             preferencesRepository.updatePaymentPreference(pref)
-            syncRepository.updateUserSettings(paymentPreference = pref)
+            if (!isGuestMode) {
+                syncRepository.updateUserSettings(paymentPreference = pref)
+            }
         }
     }
 
@@ -820,5 +955,6 @@ class MoneyTrackViewModel(
         val syncing: Boolean,
         val synced: Boolean,
         val error: String?,
+        val migrationMessage: String?,
     )
 }

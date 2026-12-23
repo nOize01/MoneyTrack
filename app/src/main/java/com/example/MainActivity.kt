@@ -61,7 +61,6 @@ import com.example.ui.components.SavingsAccountDialog
 import com.example.ui.components.TransactionModalSheet
 import com.example.ui.components.UpdateDownloadDialog
 import com.example.ui.screens.AccountDetailScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChartScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PinLockScreen
@@ -94,59 +93,52 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            if (currentUser == null) {
-                MoneyTrackTheme(darkTheme = isSystemInDarkTheme()) {
-                    AuthScreen(
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                    )
+            val sessionKey = currentUser?.uid ?: "guest_local"
+            key(sessionKey) {
+                val context = LocalContext.current
+                val viewModel: MoneyTrackViewModel = viewModel(
+                    key = sessionKey,
+                    factory = MoneyTrackViewModel.factory(context.applicationContext, currentUser?.uid),
+                )
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                val isDark = when (uiState.settings.themeMode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
                 }
-            } else {
-                val uid = currentUser!!.uid
-                key(uid) {
-                    val context = LocalContext.current
-                    val viewModel: MoneyTrackViewModel = viewModel(
-                        key = uid,
-                        factory = MoneyTrackViewModel.factory(context.applicationContext, uid),
-                    )
-                    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-                    val isDark = when (uiState.settings.themeMode) {
-                        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                        ThemeMode.LIGHT -> false
-                        ThemeMode.DARK -> true
-                    }
-
-                    MoneyTrackTheme(darkTheme = isDark) {
-                        AnimatedContent(
-                            targetState = Triple(
-                                uiState.isSettingsLoaded,
-                                uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
-                                uiState.isPinUnlocked,
-                            ),
-                            transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                            label = "app_lock_gate",
-                        ) { (loaded, pinRequired, unlocked) ->
-                            when {
-                                !loaded -> {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(color = MoneyTrackBlue)
-                                    }
+                MoneyTrackTheme(darkTheme = isDark) {
+                    AnimatedContent(
+                        targetState = Triple(
+                            uiState.isSettingsLoaded,
+                            uiState.settings.pinEnabled && uiState.settings.hasPinConfigured,
+                            uiState.isPinUnlocked,
+                        ),
+                        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
+                        label = "app_lock_gate",
+                    ) { (loaded, pinRequired, unlocked) ->
+                        when {
+                            !loaded -> {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = MoneyTrackBlue)
                                 }
-                                pinRequired && !unlocked -> {
-                                    PinLockScreen(
-                                        userName = uiState.settings.userName,
-                                        onVerifyPin = viewModel::verifyPin,
-                                    )
-                                }
-                                else -> {
-                                    MoneyTrackApp(
-                                        viewModel = viewModel,
-                                        isDarkTheme = isDark,
-                                    )
-                                }
+                            }
+                            pinRequired && !unlocked -> {
+                                PinLockScreen(
+                                    userName = uiState.settings.userName,
+                                    onVerifyPin = viewModel::verifyPin,
+                                )
+                            }
+                            else -> {
+                                MoneyTrackApp(
+                                    viewModel = viewModel,
+                                    isDarkTheme = isDark,
+                                    onAuthChanged = { currentUser = Firebase.auth.currentUser },
+                                )
                             }
                         }
                     }
@@ -160,6 +152,7 @@ class MainActivity : ComponentActivity() {
 fun MoneyTrackApp(
     viewModel: MoneyTrackViewModel,
     isDarkTheme: Boolean,
+    onAuthChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -210,6 +203,14 @@ fun MoneyTrackApp(
         if (!err.isNullOrBlank()) {
             snackbarHostState.showSnackbar(err)
             viewModel.dismissCloudError()
+        }
+    }
+
+    LaunchedEffect(uiState.guestMigrationMessage) {
+        val msg = uiState.guestMigrationMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.dismissGuestMigrationMessage()
         }
     }
 
@@ -298,6 +299,7 @@ fun MoneyTrackApp(
                                     navigateToTab(MoneyTrackTab.PROFILE)
                                 }
                             },
+                            onOpenProfile = { navigateToTab(MoneyTrackTab.PROFILE) },
                         )
                     }
                     composable(MoneyTrackTab.CHART.route) {
@@ -423,11 +425,13 @@ fun MoneyTrackApp(
                                     snackbarHostState.showSnackbar("Semua catatan transaksi telah dihapus")
                                 }
                             },
+                            onSignInSuccess = onAuthChanged,
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,
                                     scope = coroutineScope,
                                     beforeFirebaseSignOut = { viewModel.stopCloudListeners() },
+                                    onSignOutComplete = onAuthChanged,
                                 )
                             },
                         )
